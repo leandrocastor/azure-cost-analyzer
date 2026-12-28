@@ -49,7 +49,7 @@
     "dotenv": "^16.6.1",
     "express": "^4.21.1",
     "express-rate-limit": "^8.6.2",
-    "helmet": "^8.0.0",
+    "helmet": "^8.3.1",
     "ora": "^8.1.1",
     "winston": "^3.15.0",
     "zod": "^4.6.7"
