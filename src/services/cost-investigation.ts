@@ -79,6 +79,16 @@ export type CostInvestigation = {
     currentCost: string;
     delta: string;
     hasBothPeriods: boolean;
+    scopeCoverage: {
+      identified: InvestigationDriver[];
+      unidentified: {
+        baselineCount: number;
+        currentCount: number;
+        baselineCost: string;
+        currentCost: string;
+        evidence: InvestigationDriver['evidence'];
+      };
+    };
     billingBridge: {
       chargeCategory: string;
       chargeClass: string;
@@ -190,12 +200,13 @@ const parseDate = (value: string, field: string): string => {
   return date.toISOString();
 };
 
-type Dimension = 'service' | 'resource' | 'chargeCategory';
+type Dimension = 'service' | 'resource' | 'chargeCategory' | 'scope';
 const dimensionsFor = (
   row: InvestigationEvidence,
   dimension: Dimension,
 ): Record<string, string> => {
   const common = { providerName: row.providerName, billingAccountId: row.billingAccountId };
+  if (dimension === 'scope') return { ...common, subAccountId: row.subAccountId };
   if (dimension === 'service') return { ...common, serviceName: row.serviceName };
   if (dimension === 'chargeCategory') return { ...common, chargeCategory: row.chargeCategory };
   const resourceId = /^\/subscriptions\//i.test(row.resourceId)
@@ -572,10 +583,24 @@ export class CostInvestigationService {
       const after = rows.filter((row) => row.period === current);
       const sum = (items: InvestigationEvidence[]): bigint =>
         items.reduce((total, row) => total + parseAmount(row.billedCost), 0n);
+      const identified = rows.filter(
+        (row) => row.providerName && row.billingAccountId && row.subAccountId,
+      );
+      const unidentified = rows.filter(
+        (row) => !row.providerName || !row.billingAccountId || !row.subAccountId,
+      );
+      const unidentifiedBefore = unidentified.filter((row) => row.period === baseline);
+      const unidentifiedAfter = unidentified.filter((row) => row.period === current);
+      const scopes = buildDrivers(identified, 'scope', baseline);
       const hasBothPeriods = before.length > 0 && after.length > 0;
       if (!hasBothPeriods) {
         warnings.push(
           `${currency}: há linhas em apenas um período. Zero representa ausência no arquivo, não custo comprovadamente zerado.`,
+        );
+      }
+      if (scopes.some((scope) => scope.presence !== 'both')) {
+        warnings.push(
+          `${currency}: há escopos identificados em apenas um período. Confira os arquivos e a abrangência antes de interpretar a variação; ausência de linhas não comprova custo zero.`,
         );
       }
       return {
@@ -584,6 +609,19 @@ export class CostInvestigationService {
         currentCost: amountText(sum(after)),
         delta: amountText(sum(after) - sum(before)),
         hasBothPeriods,
+        scopeCoverage: {
+          identified: scopes,
+          unidentified: {
+            baselineCount: unidentifiedBefore.length,
+            currentCount: unidentifiedAfter.length,
+            baselineCost: amountText(sum(unidentifiedBefore)),
+            currentCost: amountText(sum(unidentifiedAfter)),
+            evidence: {
+              baseline: unidentifiedBefore.map((row) => row.id),
+              current: unidentifiedAfter.map((row) => row.id),
+            },
+          },
+        },
         billingBridge: billingBridge(rows, baseline),
         usageExplanations: explainUsage(rows, baseline),
         breakdowns: {
