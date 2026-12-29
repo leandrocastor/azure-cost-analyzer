@@ -124,6 +124,6 @@ export const startDashboardServer = async (options: DashboardServerOptions = {})
 
   process.once('SIGINT', () => shutdown('SIGINT'));
   process.once('SIGTERM', () => shutdown('SIGTERM'));
-  logger.info('Dashboard server started', { port, host: '127.0.0.1' });
+  logger.info('Dashboard server started on loopback');
   return server;
 };
