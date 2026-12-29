@@ -73,6 +73,9 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "minimatch@>=7.0.0 <11.0.1": "^11.0.5"
+    "minimatch@>=7.0.0 <11.0.1": "^11.0.5",
+    "typescript-transform-paths": {
+      "minimatch": "^11.0.28"
+    }
   }
 }
