@@ -21,7 +21,7 @@ const evidenceLinks = (ids: string[]): string =>
   ids.map((id) => `<a href="#${escapeHtml(id)}">${escapeHtml(id)}</a>`).join(', ') || 'Sem linhas';
 
 const renderDrivers = (drivers: InvestigationDriver[], currency: string): string =>
-  `<div class="scroll"><table>
+  `<div class="scroll" tabindex="0" role="region" aria-label="Tabela de comparação"><table>
     <thead><tr><th>Grupo observado</th><th>Base</th><th>Atual</th><th>Variação</th><th>Evidência</th></tr></thead>
     <tbody>${drivers
       .map(
@@ -40,14 +40,33 @@ export const generateInvestigationReport = (
   investigation: CostInvestigation,
   demo = false,
 ): string => {
+  const overview = investigation.currencies
+    .map(
+      (result) => `<a class="overview-card" href="#currency-${escapeHtml(result.currency)}">
+      <span class="eyebrow">${escapeHtml(result.currency)} · Variação observada</span>
+      <strong>${money(result.currency, result.delta)}</strong>
+      <span>Base ${money(result.currency, result.baselineCost)} → Atual ${money(result.currency, result.currentCost)}</span>
+      <span class="${result.hasBothPeriods ? 'card-note' : 'card-warning'}">${result.hasBothPeriods ? 'Revise o escopo e as evidências antes de concluir' : 'Dados em apenas um período; comparação incompleta'}</span>
+    </a>`,
+    )
+    .join('');
   const sections = investigation.currencies
     .map(
-      (result) => `<section>
+      (result) => `<section id="currency-${escapeHtml(result.currency)}">
     <h2>${escapeHtml(result.currency)} · Variação observada: ${money(result.currency, result.delta)}</h2>
     <p>Base (${escapeHtml(investigation.baseline)}): <strong>${money(result.currency, result.baselineCost)}</strong>
     → Atual (${escapeHtml(investigation.current)}): <strong>${money(result.currency, result.currentCost)}</strong>.</p>
     ${result.hasBothPeriods ? '' : '<p class="notice">Comparação incompleta: esta moeda tem linhas em apenas um período. O saldo não comprova aumento ou economia.</p>'}
     <p>O que mudou nas cobranças está abaixo. A causa técnica precisa de investigação adicional.</p>
+    <h3>Os escopos observados são comparáveis?</h3>
+    <p>Compara identificadores exatos de provedor, conta e assinatura nesta moeda. Escopos presentes em apenas um período devem ser verificados na exportação; isso não comprova criação, exclusão ou custo zero. Mesmo escopos presentes nos dois períodos não garantem que os arquivos estejam completos.</p>
+    ${result.scopeCoverage.identified.length ? renderDrivers(result.scopeCoverage.identified, result.currency) : '<p>Nenhuma linha contém os três identificadores de escopo.</p>'}
+    <details><summary>Linhas sem escopo completo</summary>
+      <p>Base: ${result.scopeCoverage.unidentified.baselineCount} linha(s), ${money(result.currency, result.scopeCoverage.unidentified.baselineCost)}.
+      Atual: ${result.scopeCoverage.unidentified.currentCount} linha(s), ${money(result.currency, result.scopeCoverage.unidentified.currentCost)}.</p>
+      <p>Não é possível comparar essas linhas por escopo; elas continuam incluídas nos totais.</p>
+      <p>Base: ${evidenceLinks(result.scopeCoverage.unidentified.evidence.baseline)}<br>Atual: ${evidenceLinks(result.scopeCoverage.unidentified.evidence.current)}</p>
+    </details>
     <h3>De onde vem a variação?</h3>
     <p>Esta ponte separa uso, créditos, compras e correções sem assumir que toda alta é consumo.</p>
     <div class="scroll"><table><thead><tr><th>Tipo</th><th>Base</th><th>Atual</th><th>Variação</th><th>Interpretação e evidência</th></tr></thead><tbody>${result.billingBridge
@@ -112,43 +131,66 @@ export const generateInvestigationReport = (
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <title>Investigação de fatura · Azure Cost Analyzer</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0b1220; color: #e8eefb; }
-    body { max-width: 1200px; margin: auto; padding: 2rem; line-height: 1.5; }
-    h1, h2, a { color: #7dd3fc; }
-    section { background: #131c2e; border: 1px solid #334155; border-radius: 12px; margin: 1.5rem 0; padding: 1.5rem; }
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0a101d; color: #eef4ff; }
+    * { box-sizing: border-box; }
+    body { max-width: 1280px; margin: auto; padding: 2rem; line-height: 1.55; }
+    h1 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.1; max-width: 18ch; margin: .5rem 0 1rem; }
+    h2 { color: #b7e5ff; }
+    h3 { margin-top: 2rem; }
+    a { color: #a7ddff; }
+    a:focus-visible, summary:focus-visible, .scroll:focus-visible { outline: 3px solid #7dd3fc; outline-offset: 3px; }
+    header { padding: 1rem 0; }
+    .eyebrow { color: #9ec7e2; font-size: .75rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    .lede { max-width: 70ch; color: #bac9dc; }
+    .period { display: inline-block; border: 1px solid #3c526b; border-radius: 999px; padding: .35rem .75rem; font-size: .85rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; margin: 1.5rem 0; }
+    .overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 1rem; }
+    .overview-card { display: flex; flex-direction: column; gap: .35rem; padding: 1.25rem; background: #17273a; border: 1px solid #3e5a72; border-radius: 12px; color: #eef4ff; text-decoration: none; }
+    .overview-card:hover { border-color: #7dd3fc; }
+    .overview-card strong { font-size: 1.65rem; overflow-wrap: anywhere; }
+    .overview-card span:not(.eyebrow) { font-size: .85rem; }
+    .card-note { color: #c3d1e0; }
+    .card-warning { color: #ffe294; font-weight: 700; }
+    section { background: #111d2e; border: 1px solid #34465d; border-radius: 12px; margin: 1.5rem 0; padding: 1.5rem; scroll-margin-top: 1rem; }
     .notice { border-left: 4px solid #facc15; padding: 1rem; background: #263248; }
     .scroll { overflow-x: auto; }
     table { border-collapse: collapse; width: 100%; font-size: .85rem; }
     th, td { padding: .8rem; border-bottom: 1px solid #334155; text-align: left; vertical-align: top; overflow-wrap: anywhere; min-width: 100px; }
-    th { color: #93a4c0; }
+    th { color: #c1d1e5; }
     summary { cursor: pointer; font-weight: 600; padding: .75rem 0; }
     code { overflow-wrap: anywhere; }
     tr:target { background: #263248; outline: 2px solid #7dd3fc; }
-    @media print { :root { color-scheme: light; background: white; color: black; } section, .notice { background: white; } h1, h2, a { color: black; } }
+    @media print { :root { color-scheme: light; background: white; color: black; } section, .notice, .overview-card { background: white; color: black; } h1, h2, a, .eyebrow, .lede, .card-note, .card-warning, th { color: black; } .overview-card { break-inside: avoid; } }
     @media (max-width: 640px) { body { padding: .75rem; } section { padding: .75rem; } }
   </style>
 </head>
 <body>
-  <header><h1>O que mudou na fatura?</h1>
-    <p>Azure Cost Analyzer · Investigação local e reproduzível · BilledCost por competência de faturamento.</p>
+  <header><span class="eyebrow">Azure Cost Analyzer · Investigação FinOps</span>
+    <h1>O que mudou na fatura?</h1>
+    <p class="lede">Uma análise local e reproduzível de BilledCost, com caminhos diretos para escopo, variações e linhas de evidência.</p>
+    <p class="period">Base ${escapeHtml(investigation.baseline)} → Atual ${escapeHtml(investigation.current)}</p>
     ${demo ? '<p class="notice"><strong>DEMONSTRAÇÃO — dados inteiramente sintéticos.</strong> BRL: +450 em VM, −20 em Storage, +100 por menor crédito e +300 em compra de reserva = +830. USD: +2, separado. Uma compra antecipada não é aumento de consumo.</p>' : ''}
-    <p>Sem chamadas ao Azure, envio de dados, JavaScript ou comandos de remediação. Este arquivo pode conter identificadores e valores confidenciais; compartilhe apenas após revisão.</p>
+    <p class="lede">Sem chamadas ao Azure, envio de dados, JavaScript ou comandos de remediação. Este arquivo pode conter identificadores e valores confidenciais; compartilhe apenas após revisão.</p>
   </header>
+  <nav aria-label="Navegação do relatório"><a href="#overview">Visão geral</a><a href="#checks">Limitações</a><a href="#sources">Fontes</a><a href="#evidence">Evidências</a></nav>
+  <main>
+  <section id="overview"><h2>Visão geral por moeda</h2><p>Valores observados nos arquivos fornecidos, sem conversão ou soma entre moedas.</p><div class="overview">${overview}</div></section>
   ${investigation.warnings.length > 0 ? `<section class="notice"><h2>Limites da evidência fornecida</h2>${list(investigation.warnings)}</section>` : ''}
   ${sections}
-  <section><h2>O que verificar antes de concluir</h2>
+  <section id="checks"><h2>O que verificar antes de concluir</h2>
     <p>Confira se os dois períodos incluem as mesmas contas, assinaturas e todos os arquivos/partições da exportação. Uma linha ausente pode ser dado faltante, não uma redução real.</p>
     <p>Comece pelos maiores movimentos em valor absoluto. Abra as linhas de origem e confira categoria, período, conta e recurso. Valide alterações técnicas, compromissos e créditos com os responsáveis antes de atribuir uma causa ou executar uma mudança.</p>
     ${list(investigation.limitations)}
   </section>
-  <section><h2>Fontes verificáveis</h2>
+  <section id="sources"><h2>Fontes verificáveis</h2>
     <p>SHA-256 do conteúdo UTF-8 de cada arquivo; nenhuma linha inválida é descartada silenciosamente. Valores decimais exatos, sem soma entre moedas.</p>
     <div class="scroll"><table><thead><tr><th>Fonte</th><th>SHA-256</th><th>Linhas selecionadas</th></tr></thead><tbody>${sourceRows}</tbody></table></div>
   </section>
-  <section><h2>Linhas de evidência</h2>
+  <section id="evidence"><h2>Linhas de evidência</h2>
     <p>Localização física no CSV original, com cabeçalho contado na numeração. Campos não utilizados, como tags e contatos, não são copiados para este relatório.</p>
     <div class="scroll"><table><thead><tr><th>Origem</th><th>Período de faturamento</th><th>BilledCost</th><th>Cobrança</th><th>Escopo</th><th>Recurso</th></tr></thead><tbody>${evidenceRows}</tbody></table></div>
   </section>
+  </main>
 </body>
 </html>`;
 };

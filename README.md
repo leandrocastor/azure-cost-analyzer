@@ -43,6 +43,7 @@ cost-analyzer investigate --input ./focus.csv \
 - Evidência de cada grupo com arquivo, registro, linhas físicas e SHA-256 da fonte. Linhas com campos multilinha mantêm a localização correta.
 - Cobranças sem `ResourceId` preservadas, moedas com apenas uma competência sinalizadas e conteúdo repetido explicitado, sem deduplicação silenciosa.
 - Valores decimais exatos em strings no JSON, incluindo frações de centavo: não usa ponto flutuante para calcular saldos.
+- **Comparação de escopo por moeda:** mostra contas e assinaturas identificadas em apenas um período, seus valores e linhas de origem; cobranças sem escopo completo são contabilizadas separadamente, sem sair dos totais.
 - **Ponte da variação**: separa cobranças de uso, créditos, compras, impostos, ajustes e correções, com interpretação e linhas de evidência.
 - **Quantidade versus custo unitário observado**: quando há dados homogêneos nos dois períodos, decompõe a cobrança de uso em efeito quantidade e efeito custo unitário médio observado; quando faltam dados, explica por que não conclui.
 
@@ -55,6 +56,8 @@ Fórmula: efeito quantidade = `custoBase × (quantidadeAtual − quantidadeBase)
 **Contrato de entrada:** CSV UTF-8 separado por vírgulas, com aspas/aspas escapadas, BOM e CRLF aceitos. As colunas obrigatórias são `BillingPeriodStart`, `BillingPeriodEnd`, `BillingCurrency`, `BilledCost`, `ServiceName` e `ChargeCategory`. `ProviderName`, `BillingAccountId`, `SubAccountId`, `ResourceId` e `ResourceName` enriquecem a atribuição quando presentes; mantenha-as nos arquivos reais para não perder distinções de escopo. As demais colunas são aceitas, mas não copiadas para o resultado. Não é um validador completo de conformidade FOCUS. Consulte o [schema oficial](https://learn.microsoft.com/azure/cost-management-billing/dataset-schema/cost-usage-details-focus).
 
 **Limites explícitos:** compara `BilledCost`, não custo amortizado (`EffectiveCost`). A competência é o mês de início de `BillingPeriodStart`, não o mês de consumo; não rateia ciclos nem normaliza períodos de durações diferentes. A presença de linhas não comprova exportação completa, fatura fechada ou escopos equivalentes. Ausência de cobrança não prova exclusão do recurso; variação não prova causalidade nem economia realizada. Não identifica mudança de tarifa ou câmbio; a decomposição de quantidade exige os campos adicionais descritos acima.
+
+A comparação de escopo usa os valores exatos de `ProviderName`, `BillingAccountId` e `SubAccountId` por moeda. Identificadores ausentes impedem a comparação dessas linhas; diferenças de grafia também aparecem como escopos distintos. Um escopo observado nos dois períodos não comprova que todas as suas cobranças ou partições foram fornecidas.
 
 Nesta primeira entrega, são aceitos arquivos CSV descompactados com limite combinado de **50 MiB**, valores com até 18 casas decimais e 30 dígitos inteiros, incluindo notação científica dentro desses limites. Entradas inválidas interrompem a investigação, sem descartar cobranças silenciosamente. Arquivos idênticos são rejeitados para evitar importação dupla; linhas repetidas são preservadas com aviso, pois podem ser legítimas. Linhas de outras competências são contabilizadas como excluídas do comparativo. O resultado é determinístico para os mesmos arquivos, ordem e competências.
 

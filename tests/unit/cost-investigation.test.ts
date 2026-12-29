@@ -211,6 +211,89 @@ describe('offline FOCUS investigation', () => {
     ).toMatchObject({ delta: '2.00', presence: 'both' });
   });
 
+  it('identifies scope changes and preserves incomplete-scope charges with evidence', () => {
+    const content =
+      `${HEADER},ProviderName,BillingAccountId,SubAccountId\n` +
+      `${row(baseline, '10')},Microsoft,account,shared\n` +
+      `${row(current, '12')},Microsoft,account,shared\n` +
+      `${row(baseline, '5')},Microsoft,account,old\n` +
+      `${row(current, '7')},Microsoft,account,new\n` +
+      `${row(baseline, '-0.25')},Microsoft,account,\n` +
+      `${row(current, '0.5')},Microsoft,,unknown`;
+    const result = analyze(content);
+    const coverage = result.currencies[0]!.scopeCoverage;
+    expect(coverage.identified).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          dimensions: {
+            providerName: 'Microsoft',
+            billingAccountId: 'account',
+            subAccountId: 'shared',
+          },
+          presence: 'both',
+          delta: '2.00',
+        }),
+        expect.objectContaining({
+          dimensions: {
+            providerName: 'Microsoft',
+            billingAccountId: 'account',
+            subAccountId: 'old',
+          },
+          presence: 'baseline-only',
+          baselineCost: '5.00',
+          evidence: { baseline: ['source-1-record-4'], current: [] },
+        }),
+        expect.objectContaining({
+          dimensions: {
+            providerName: 'Microsoft',
+            billingAccountId: 'account',
+            subAccountId: 'new',
+          },
+          presence: 'current-only',
+          currentCost: '7.00',
+          evidence: { baseline: [], current: ['source-1-record-5'] },
+        }),
+      ]),
+    );
+    expect(coverage.unidentified).toEqual({
+      baselineCount: 1,
+      currentCount: 1,
+      baselineCost: '-0.25',
+      currentCost: '0.50',
+      evidence: { baseline: ['source-1-record-6'], current: ['source-1-record-7'] },
+    });
+    expect(result.currencies[0]).toMatchObject({
+      baselineCost: '14.75',
+      currentCost: '19.50',
+      delta: '4.75',
+    });
+    expect(result.warnings.join(' ')).toContain('escopos identificados em apenas um período');
+    const report = generateInvestigationReport(result);
+    expect(report).toContain('Os escopos observados são comparáveis?');
+    expect(report).toContain('subAccountId: new');
+    expect(report).toContain('Base: 1 linha(s), BRL -0.25');
+    expect(report).toContain('href="#source-1-record-7"');
+  });
+
+  it('compares scope identifiers separately by currency and never infers missing scope', () => {
+    const content =
+      `${HEADER},ProviderName,BillingAccountId,SubAccountId\n` +
+      `${row(baseline, '1', 'BRL')},Microsoft,account,shared\n` +
+      `${row(current, '2', 'USD')},Microsoft,account,shared`;
+    const result = analyze(content);
+    expect(result.currencies.map((entry) => entry.scopeCoverage.identified[0]!.presence)).toEqual([
+      'baseline-only',
+      'current-only',
+    ]);
+    expect(
+      result.warnings.filter((warning) => warning.includes('escopos identificados')),
+    ).toHaveLength(2);
+    const incomplete = analyze(csv(row(baseline, '1'), row(current, '2'))).currencies[0]!
+      .scopeCoverage;
+    expect(incomplete.identified).toEqual([]);
+    expect(incomplete.unidentified).toMatchObject({ baselineCount: 1, currentCount: 1 });
+  });
+
   it('does not present a missing currency period as a comparable zero-cost baseline', () => {
     const result = analyze(csv(row(baseline, '5', 'BRL'), row(current, '7', 'USD')));
     expect(result.currencies.every((item) => !item.hasBothPeriods)).toBe(true);
@@ -306,7 +389,18 @@ describe('investigation HTML', () => {
     expect(report).toContain('BRL 200.00');
     expect(report).toContain('BRL 250.00');
     expect(report).toContain('Evidência insuficiente');
+    expect(report).toContain('href="#currency-BRL"');
+    expect(report).toContain('id="currency-BRL"');
+    expect(report).toContain('aria-label="Navegação do relatório"');
     expect(report).not.toMatch(/<script|https?:\/\/|fetch\(/);
+  });
+
+  it('marks a missing currency period as incomplete in the overview', () => {
+    const report = generateInvestigationReport(
+      analyze(csv(row(baseline, '5', 'BRL'), row(current, '7', 'USD'))),
+    );
+    expect(report).toContain('Dados em apenas um período; comparação incompleta');
+    expect(report).toContain('O saldo não comprova aumento ou economia');
   });
 
   it('escapes untrusted filenames and CSV content and excludes unused sensitive fields', () => {
