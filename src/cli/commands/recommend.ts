@@ -74,7 +74,7 @@ export default class RecommendCommand extends Command {
     }
 
     const table = new Table({
-      head: ['Title', 'Action', 'Monthly', 'Annual', 'Risk', 'Effort', 'ROI'],
+      head: ['Title', 'Action', 'Monthly', 'Annual', 'Risk', 'Effort', 'Priority score'],
       wordWrap: true,
     });
     for (const recommendation of recommendations) {

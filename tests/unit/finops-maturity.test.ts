@@ -62,12 +62,38 @@ const buildForgottenEnv = (resourceCount: number): ForgottenEnvironmentReport =>
 });
 
 describe('FinOpsMaturityScoreService', () => {
+  it('does not score a partially collected inventory and ledger as a complete assessment', () => {
+    const score = new FinOpsMaturityScoreService().build({
+      waf: buildWaf(100),
+      governance: buildGovernance(),
+      aging: buildAging(0),
+      forgottenEnvironments: buildForgottenEnv(0),
+      coverageComplete: false,
+    });
+    expect(score.score).toBeNull();
+    expect(score.grade).toBeNull();
+  });
+
+  it('does not assign a grade or perfect dimension scores when inventory is missing', () => {
+    const score = new FinOpsMaturityScoreService().build({
+      waf: buildWaf(0),
+      governance: buildGovernance({ resourcesInspected: 0, coverage: [] }),
+      aging: { ...buildAging(0), resourcesWithConfirmedAge: 0 },
+      forgottenEnvironments: { ...buildForgottenEnv(0), resourcesWithConfirmedAge: 0 },
+    });
+    expect(score.score).toBeNull();
+    expect(score.grade).toBeNull();
+    expect(score.dimensions.slice(1).every((item) => item.score === null)).toBe(true);
+    expect(score.summary).toContain('não avaliada');
+  });
+
   it('scores a perfectly governed, fully optimized estate close to 100', () => {
     const score = new FinOpsMaturityScoreService().build({
       waf: buildWaf(100),
       governance: buildGovernance(),
       aging: buildAging(0),
       forgottenEnvironments: buildForgottenEnv(0),
+      coverageComplete: true,
     });
 
     expect(score.score).toBe(100);
@@ -81,6 +107,7 @@ describe('FinOpsMaturityScoreService', () => {
       governance: buildGovernance(),
       aging: buildAging(0),
       forgottenEnvironments: buildForgottenEnv(0),
+      coverageComplete: true,
     });
 
     const badScore = new FinOpsMaturityScoreService().build({
@@ -94,6 +121,7 @@ describe('FinOpsMaturityScoreService', () => {
       }),
       aging: buildAging(0),
       forgottenEnvironments: buildForgottenEnv(0),
+      coverageComplete: true,
     });
 
     expect(badScore.score).toBeLessThan(goodScore.score);
@@ -105,6 +133,7 @@ describe('FinOpsMaturityScoreService', () => {
       governance: buildGovernance(),
       aging: buildAging(20),
       forgottenEnvironments: buildForgottenEnv(10),
+      coverageComplete: true,
     });
 
     expect(score.score).toBeLessThan(100);
@@ -123,6 +152,7 @@ describe('FinOpsMaturityScoreService', () => {
       }),
       aging: buildAging(50),
       forgottenEnvironments: buildForgottenEnv(50),
+      coverageComplete: true,
     });
 
     expect(score.grade).toBe('E');

@@ -76,28 +76,29 @@ HTML defaults to `azure-cost-investigation.html`; JSON goes to stdout unless `--
 - **Unit Economics**: real billed cost grouped by application/customer/project (via tags already in use in the environment), shown only when that tagging convention exists
 - **FinOps Maturity Score**: a 0 to 100 score (with fixed, documented weights) summarizing cost optimization, owner tagging, environment/cost-center tagging, and aging/forgotten resource control into a single executive metric
 - **Safe remediation playbooks**: every remediation plan now includes an impact analysis, a success criterion, and a "when not to run" rule, in addition to pre-checks, apply steps, and rollback
-- Prioritized optimization recommendations with ROI, risk, and effort scoring
+- Prioritized optimization recommendations with heuristic, risk, and effort scoring. The legacy `roi` field is a priority score, not financial ROI.
 - **Automatic executive summary** in plain language at the top of the report
 - **Executable remediation plan**: ready-to-run `az` commands with pre-checks, rollback and equivalent Terraform/Bicep snippets, plus an `apply-remediation.sh` script that is dry-run by default
 - **Run-to-run comparison** (cost diff): what changed since the last report and which service or resource group drove it
 - **Waste by owner** (showback/chargeback): waste attributed through owner/team/cost center tags, with a tag coverage indicator
-- **Savings priced from the real Azure list price**: estimates come from the Retail Prices API in the billing currency, not from flat per-resource-type averages
+- **Savings estimates**: uses Retail Prices API prices where available and identifies heuristic fallbacks
 - **Auditable evidence on every finding**: observation window, number of data points collected, metrics used, price source, and confidence level
 - **Well-Architected Framework scorecard** (Cost Optimization pillar): a 0 to 100 score, an A to E grade, and eight individually assessed controls
-- **Cost of inaction**: when compared against a previous report, it shows how much each ignored recommendation has already cost and how much it will cost over 12 months
-- Express dashboard API with static frontend placeholder
+- **Cost of inaction**: comparing reports provides retrospective estimates and projections, not verified losses or realized savings
+- Local Express dashboard with analysis, coverage warnings, and cost breakdowns
 - Strict TypeScript, Zod validation, Winston logging, Vitest coverage, ESLint, and Prettier
 
 ## Installation
 
 There are two ways to run Azure Cost Analyzer, depending on your scenario.
+Node.js 22 or later is required.
 
 ### Option 1 — Standard install (recurring use)
 
 Ideal for development machines or environments where you'll run the CLI frequently.
 
 ```bash
-npm install
+npm ci
 npm run build
 npm install -g .
 ```
@@ -202,6 +203,8 @@ cost-analyzer recommend --min-savings 50 --max-risk medium --limit 10
 cost-analyzer dashboard --port 3000 --open
 ```
 
+The server listens only on `127.0.0.1`; it has no authentication and must not be exposed through a proxy. Costs use the billing currency and dashboard estimates use USD prices.
+
 Dashboard APIs:
 
 - `GET /health`
@@ -237,7 +240,7 @@ Without `--subscription`, every enabled subscription visible to the authenticate
 
 #### Remediation plan
 
-An `apply-remediation.sh` file is written next to the HTML report. It **changes nothing by default**: it runs in dry-run mode and only prints the commands.
+The HTML is created with POSIX `0600` permissions and never overwrites an existing file. A private `apply-remediation.sh` is written next to it unless one already exists; existing scripts are not overwritten. The script **changes nothing by default**: it runs in dry-run mode and only prints the commands.
 
 ```bash
 # 1. Review what would run
@@ -278,7 +281,7 @@ The report also shows owner tag coverage, the key maturity indicator for enablin
 
 #### Real pricing and evidence
 
-The estimated savings of each finding are resolved through the [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices), which is public, requires no authentication, and does not consume the tenant quota. A 128 GB Premium disk is billed at the P10 tier, and a `Standard_D2s_v3` VM costs far more than a `Standard_B1s` — that difference shows up in the report instead of being flattened into an average.
+When available, prices for each estimate come from the [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices), which is public, requires no authentication, and does not consume the tenant quota. If a price cannot be determined, the evidence identifies the heuristic fallback.
 
 Every finding carries the evidence behind it:
 

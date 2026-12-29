@@ -203,7 +203,7 @@ export const REPORT_CLIENT_SCRIPT = `
             + '</div>'
             + '<div class="rec-stats">'
             + '<div class="rec-savings">' + fmt(r.annualSavings) + '/ano</div>'
-            + '<div class="rec-roi">ROI: ' + (r.roi != null ? Number(r.roi).toFixed(1) + 'x' : '—') + '</div>'
+            + '<div class="rec-roi">Pontuação de prioridade: ' + (r.roi != null ? Number(r.roi).toFixed(1) : '—') + ' (não é ROI financeiro)</div>'
             + '<div style="font-size:0.75rem;color:var(--muted);margin-top:2px">' + fmtFull(r.monthlySavings) + '/mês</div>'
             + '</div>'
             + '</div>';
@@ -535,7 +535,7 @@ export const REPORT_CLIENT_SCRIPT = `
         const rows = data.dimensions.map(function (item) {
           return '<tr>'
             + '<td>' + esc(item.name) + '</td>'
-            + '<td>' + item.score.toFixed(0) + '/100</td>'
+            + '<td>' + (item.score == null ? 'Não avaliado' : item.score.toFixed(0) + '/100') + '</td>'
             + '<td>' + (item.weight * 100).toFixed(0) + '%</td>'
             + '<td class="muted">' + esc(item.evidence) + '</td>'
             + '</tr>';
@@ -543,8 +543,8 @@ export const REPORT_CLIENT_SCRIPT = `
 
         document.getElementById('maturity-body').innerHTML =
           '<div class="inaction-kpis">'
-          + '<div class="inaction-kpi"><span>' + data.score.toFixed(0) + '</span><small>score de maturidade FinOps (0-100)</small></div>'
-          + '<div class="inaction-kpi"><span>' + esc(data.grade) + '</span><small>nota</small></div>'
+          + '<div class="inaction-kpi"><span>' + (data.score == null ? 'Não avaliado' : data.score.toFixed(0)) + '</span><small>score de maturidade FinOps (0-100)</small></div>'
+          + '<div class="inaction-kpi"><span>' + esc(data.grade ?? 'Não avaliada') + '</span><small>nota</small></div>'
           + '</div>'
           + '<p class="muted">' + esc(data.summary) + '</p>'
           + '<div class="table-scroll"><table><thead><tr><th>Dimensão</th><th>Score</th><th>Peso</th><th>Evidência</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
@@ -618,15 +618,15 @@ export const REPORT_CLIENT_SCRIPT = `
         }).join('');
 
         const table = rows
-          ? '<div class="table-scroll"><table><thead><tr><th>Recurso</th><th>Em aberto</th><th>Desperdício mensal</th><th>Já desperdiçado</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-          : '<div class="empty">Nenhuma recomendação ficou pendente desde a análise anterior.</div>';
+          ? '<div class="table-scroll"><table><thead><tr><th>Recurso</th><th>Intervalo entre execuções</th><th>Economia mensal estimada</th><th>Estimativa retrospectiva</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : '<div class="empty">Nenhuma recomendação anterior foi observada novamente nesta execução.</div>';
 
         document.getElementById('inaction-body').innerHTML =
           '<div class="inaction-kpis">'
-          + '<div class="inaction-kpi"><span>' + fmtFull(data.totalWasted) + '</span><small>já desperdiçado</small></div>'
+          + '<div class="inaction-kpi"><span>' + fmtFull(data.totalWasted) + '</span><small>estimativa retrospectiva não comprovada</small></div>'
           + '<div class="inaction-kpi"><span>' + fmtFull(data.projectedAnnualWaste) + '</span><small>projeção em 12 meses</small></div>'
-          + '<div class="inaction-kpi"><span>' + (data.stale || []).length + '</span><small>ainda em aberto</small></div>'
-          + '<div class="inaction-kpi"><span>' + data.resolved + '</span><small>resolvidas</small></div>'
+          + '<div class="inaction-kpi"><span>' + (data.stale || []).length + '</span><small>observadas novamente</small></div>'
+          + '<div class="inaction-kpi"><span>' + (data.notObserved ?? '—') + '</span><small>não observadas; resolução não comprovada</small></div>'
           + '</div>'
           + '<p class="muted">' + esc(data.summary) + '</p>'
           + table;
@@ -951,7 +951,7 @@ export const REPORT_CLIENT_SCRIPT = `
               ? diff.newIdleResources.slice(0, 10).map(function (name) { return '<li>' + esc(name) + '</li>'; }).join('')
               : '<li class="diff-note">Nenhum.</li>')
           + '</ul></div>'
-          + '<div><h4>Ociosidade resolvida (' + diff.resolvedIdleResources.length + ')</h4><ul>'
+          + '<div><h4>Ociosidade não observada novamente (' + diff.resolvedIdleResources.length + '); resolução não comprovada</h4><ul>'
           + (diff.resolvedIdleResources.length
               ? diff.resolvedIdleResources.slice(0, 10).map(function (name) { return '<li>' + esc(name) + '</li>'; }).join('')
               : '<li class="diff-note">Nenhum.</li>')

@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: 22.x
           cache: npm
-      - run: npm install
+      - run: npm ci
       - run: npm audit --audit-level=high
 
   codeql:
@@ -41,6 +41,6 @@ jobs:
         with:
           node-version: 22.x
           cache: npm
-      - run: npm install
+      - run: npm ci
       - run: npm run build
       - uses: github/codeql-action/analyze@v3

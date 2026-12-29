@@ -36,6 +36,39 @@ const staticRateLimit = rateLimit({
 export const createDashboardRouter = (dependencies: DashboardDependencies): Router => {
   const router = Router();
 
+  router.get('/api/dashboard', async (_request, response, next) => {
+    try {
+      const now = new Date();
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+        .toISOString().slice(0, 10);
+      const end = now.toISOString().slice(0, 10);
+      const [costs, locationResult, idleResources] = await Promise.all([
+        dependencies.costAnalyzer.queryCosts(dependencies.subscriptionId, start, end, 'service'),
+        dependencies.costAnalyzer.queryCosts(dependencies.subscriptionId, start, end, 'location')
+          .then((value) => ({ value }), () => ({ value: undefined })),
+        dependencies.resourceDetector.detectAll(),
+      ]);
+      const recommendations = await dependencies.optimizer.generateRecommendations(idleResources);
+      const warnings = [...(dependencies.resourceDetector.getDetectionWarnings?.() ?? [])];
+      if (!locationResult.value) warnings.push('Cost breakdown by location is unavailable.');
+      response.json({
+        warnings,
+        costs,
+        byLocation: locationResult.value?.byLocation ?? {},
+        idleResources,
+        recommendations,
+        // The dashboard's default detector uses USD retail pricing, independently
+        // of the currency returned by Cost Management.
+        estimateCurrency: 'USD',
+        cashCapture: new CashCaptureService().build(
+          recommendations, idleResources, now.toISOString(), 'USD',
+        ),
+      });
+    } catch (error: unknown) {
+      next(error);
+    }
+  });
+
   router.get('/api/costs', async (request, response, next) => {
     try {
       const query = costsQuerySchema.parse(request.query);
@@ -88,11 +121,13 @@ export const createDashboardRouter = (dependencies: DashboardDependencies): Rout
       response.json({
         warnings: dependencies.resourceDetector.getDetectionWarnings?.() ?? [],
         totalCost: costs.totalAmount,
+        currency: costs.currency,
+        estimateCurrency: 'USD',
         idleResourceCount: idleResources.length,
         recommendationCount: recommendations.length,
         annualSavingsOpportunity: recommendations.reduce((sum, item) => sum + item.annualSavings, 0),
         cashCapture: new CashCaptureService().build(
-          recommendations, idleResources, new Date().toISOString(), costs.currency,
+          recommendations, idleResources, new Date().toISOString(), 'USD',
         ),
       });
     } catch (error: unknown) {

@@ -152,7 +152,8 @@ export class OptimizerService {
   }
 
   /**
-   * Calculates a normalized ROI score for comparison.
+   * Calculates a heuristic priority score, not a financial return on investment.
+   * The method and `roi` field retain their names for backwards compatibility.
    */
   public calculateROI(recommendation: Pick<Recommendation, 'monthlySavings' | 'annualSavings' | 'risk' | 'effort'>): number {
     const effortWeight = recommendation.effort === 'low' ? 1 : recommendation.effort === 'medium' ? 1.5 : 2;
@@ -222,7 +223,7 @@ export class OptimizerService {
   }
 
   /**
-   * Sorts recommendations by descending ROI.
+   * Sorts recommendations by descending heuristic priority score.
    */
   public prioritize(recommendations: Recommendation[]): Recommendation[] {
     return [...recommendations].sort((left, right) => right.roi - left.roi);

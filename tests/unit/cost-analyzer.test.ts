@@ -69,8 +69,8 @@ describe('CostAnalyzerService', () => {
 
   it('caches query results', async () => {
     usageMock.mockResolvedValue({
-      columns: [{ name: 'PreTaxCost' }, { name: 'UsageDate' }],
-      rows: [[10, '2026-01-01']],
+      columns: [{ name: 'PreTaxCost' }, { name: 'UsageDate' }, { name: 'Currency' }],
+      rows: [[10, '2026-01-01', 'USD']],
     });
     const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
     await service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service');
@@ -152,6 +152,17 @@ describe('CostAnalyzerService', () => {
     expect(ledger.months).toEqual(['2026-02']);
     expect(ledger.coveredMonths).toEqual(['2026-01', '2026-02', '2026-03']);
     expect(ledger.resources['/subscriptions/sub/disks/disk-a']).toEqual({ '2026-02': 25 });
+  });
+
+  it('marks only fully queried closed calendar months as complete', async () => {
+    usageMock.mockResolvedValue({
+      columns: [{ name: 'PreTaxCost' }, { name: 'UsageDate' }, { name: 'ResourceId' }, { name: 'Currency' }],
+      rows: [[25, 20260228, '/subscriptions/sub/disks/disk-a', 'BRL']],
+    });
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    const ledger = await service.queryResourceCosts('sub', '2026-01-15', '2026-03-15');
+    expect(ledger.coveredMonths).toEqual(['2026-01', '2026-02', '2026-03']);
+    expect(ledger.completeMonths).toEqual(['2026-02']);
   });
 
   it('queries actual monthly costs grouped by the requested historical tag', async () => {
@@ -303,11 +314,11 @@ describe('CostAnalyzerService', () => {
   );
 
   it('does not cache a first page when a later request fails', async () => {
-    const first = { columns: [{ name: 'PreTaxCost' }], rows: [[10]], nextLink: nextLink('next') };
+    const first = { columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }], rows: [[10, 'USD']], nextLink: nextLink('next') };
     usageMock
       .mockResolvedValueOnce(first)
       .mockRejectedValueOnce(new Error('Second page unavailable'))
-      .mockResolvedValueOnce({ columns: [{ name: 'PreTaxCost' }], rows: [[20]] });
+      .mockResolvedValueOnce({ columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }], rows: [[20, 'USD']] });
     const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
     await expect(service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service')).rejects.toThrow(
       'Second page unavailable',
@@ -389,22 +400,26 @@ describe('CostAnalyzerService', () => {
     expect(trends[1]?.percentChange).toBe(100);
   });
 
-  it('detects anomalies above z-score threshold', () => {
+  it('detects a large increase over a flat five-month baseline', () => {
     const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
     const anomalies = service.detectAnomalies([
-      { ...mockCostEntries[0], amount: 100 },
-      { ...mockCostEntries[1], amount: 110 },
-      { ...mockCostEntries[2], amount: 95 },
-      { ...mockCostEntries[3], amount: 105 },
-      { ...mockCostEntries[0], date: '2026-01-03', amount: 98 },
-      { ...mockCostEntries[1], date: '2026-01-04', amount: 102 },
-      { ...mockCostEntries[2], date: '2026-01-05', amount: 97 },
-      { ...mockCostEntries[3], date: '2026-01-06', amount: 103 },
-      { ...mockCostEntries[0], date: '2026-01-07', amount: 101 },
-      { ...mockCostEntries[4], amount: 300 },
+      ...['01', '02', '03', '04', '05'].map((month) => ({
+        ...mockCostEntries[0], date: `2026-${month}`, amount: 100,
+      })),
+      { ...mockCostEntries[4], date: '2026-06', amount: 1000 },
     ]);
     expect(anomalies).toHaveLength(1);
-    expect(anomalies[0]?.severity).toBe('medium');
+    expect(anomalies[0]?.date).toBe('2026-06');
+    expect(anomalies[0]?.deviation).toBeNull();
+    expect(anomalies[0]?.severity).toBe('high');
+  });
+
+  it('does not score a spike when the preceding months have gaps', () => {
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    const entries = ['01', '02', '04', '05', '06'].map((month, index) => ({
+      ...mockCostEntries[0], date: `2026-${month}`, amount: index === 4 ? 1000 : 100,
+    }));
+    expect(service.detectAnomalies(entries)).toEqual([]);
   });
 
   it('returns no anomalies for flat datasets', () => {
@@ -496,6 +511,24 @@ describe('CostAnalyzerService', () => {
     const forecasts = await service.forecastCosts(3);
     expect(forecasts).toHaveLength(3);
     expect(forecasts[0]?.trend).toBe('up');
+    expect(forecasts[0]?.confidence).toBeNull();
+  });
+
+  it('excludes the open month and requires three consecutive closed months for forecasting', async () => {
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    const now = new Date();
+    const month = (offset: number): string =>
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1)).toISOString().slice(0, 7);
+    vi.spyOn(service, 'analyzeTrends').mockResolvedValue([
+      { period: month(-3), amount: 100, percentChange: 0 },
+      { period: month(-2), amount: 100, percentChange: 0 },
+      { period: month(-1), amount: 100, percentChange: 0 },
+      { period: month(0), amount: 10, percentChange: -90 },
+    ]);
+    const forecast = await service.forecastCosts(3);
+    expect(forecast[0]?.period).toBe(month(0));
+    expect(forecast[0]?.forecastAmount).toBe(100);
+    expect(forecast[0]?.confidence).toBeNull();
   });
 
   it('returns empty forecast when there are no trends', async () => {
@@ -524,7 +557,10 @@ describe('CostAnalyzerService', () => {
     ['location', 'ResourceLocation'],
     ['tags', 'TagKey'],
   ])('maps group-by %s into Azure dimensions', async (groupBy, dimension) => {
-    usageMock.mockResolvedValue({ columns: [], rows: [] });
+    usageMock.mockResolvedValue({
+      columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }],
+      rows: [[0, 'USD']],
+    });
     const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
     await service.queryCosts('sub', '2026-01-01', '2026-01-31', groupBy as 'service');
     const grouping = (usageMock.mock.calls[0]?.[1] as { dataset: { grouping: { name: string }[] } })
@@ -623,19 +659,45 @@ describe('CostAnalyzerService', () => {
     expect(summary.byService.Refund).toBe(-30);
   });
 
-  it('skips unparseable rows instead of discarding the whole subscription', async () => {
+  it.each([NaN, null, '', 'not-a-number'])('rejects invalid financial amount %s', async (invalid) => {
     usageMock.mockResolvedValue({
       columns: [{ name: 'PreTaxCost' }, { name: 'ServiceName' }, { name: 'Currency' }],
       rows: [
         [100, 'Compute', 'BRL'],
-        [Number.NaN, 'Broken', 'BRL'],
+        [invalid, 'Broken', 'BRL'],
       ],
     });
+
     const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
 
-    const summary = await service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service');
+    await expect(service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service'))
+      .rejects.toThrow('missing or invalid amount');
+  });
 
-    expect(summary.totalAmount).toBe(100);
+  it('does not silently label costs with an unknown currency as USD', async () => {
+    usageMock.mockResolvedValue({
+      columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }],
+      rows: [[100, null]],
+    });
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    await expect(service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service'))
+      .rejects.toThrow('missing or invalid currency');
+  });
+
+  it('does not invent a USD summary when the response has no rows', async () => {
+    usageMock.mockResolvedValue({ columns: [], rows: [] });
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    await expect(service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service'))
+      .rejects.toThrow('billing currency and total cannot be confirmed');
+  });
+
+  it('normalizes numeric Azure dates before calculating trends', async () => {
+    usageMock.mockResolvedValue({
+      columns: [{ name: 'PreTaxCost' }, { name: 'UsageDate' }, { name: 'Currency' }],
+      rows: [[100, 20260831, 'BRL'], [120, 20260930, 'BRL']],
+    });
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    expect((await service.analyzeTrends(2)).map((item) => item.period)).toEqual(['2026-08', '2026-09']);
   });
 
   it('constructs the Azure client', () => {

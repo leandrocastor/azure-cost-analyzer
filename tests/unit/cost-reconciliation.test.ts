@@ -37,6 +37,7 @@ const ledgerFor = (
 ): ResourceCostLedger => ({
   currency: 'BRL',
   months,
+  completeMonths: months,
   resources: { [resourceId.toLowerCase()]: monthly },
 });
 
@@ -56,7 +57,7 @@ describe('CostReconciliationService', () => {
     const idle = buildIdle();
     idle.resource.billingResourceIds = ['disk-a', 'disk-b'];
     const data: ResourceCostLedger = {
-      currency: 'BRL', months: ['2026-09'],
+      currency: 'BRL', months: ['2026-09'], completeMonths: ['2026-09'],
       resources: { 'disk-a': { '2026-09': 20 }, 'disk-b': { '2026-09': 30 } },
     };
     expect(service.reconcile([idle], data).idleResources[0]?.estimatedMonthlySavings).toBe(50);
@@ -64,15 +65,15 @@ describe('CostReconciliationService', () => {
     expect(service.reconcile([idle], data).idleResources[0]?.evidence?.savingsBasis).not.toBe('observed-cost');
   });
 
-  it('drops findings for resources that were never billed', () => {
+  it('does not infer free resources from missing historical charges', () => {
     const idle = buildIdle();
     const ledger = ledgerFor(idle.resource.id, { '2026-06': 0, '2026-07': 0 }, ['2026-06', '2026-07']);
 
     const result = service.reconcile([idle], ledger);
 
-    expect(result.idleResources).toHaveLength(0);
-    expect(result.discarded).toHaveLength(1);
-    expect(result.discarded[0]?.name).toBe('app-free');
+    expect(result.idleResources).toHaveLength(1);
+    expect(result.discarded).toHaveLength(0);
+    expect(result.idleResources[0]?.evidence?.caveat).toContain('não comprova');
   });
 
   it('treats residual fractions of a cent as no billing at all', () => {
@@ -81,10 +82,11 @@ describe('CostReconciliationService', () => {
 
     const result = service.reconcile([idle], ledger);
 
-    expect(result.idleResources).toHaveLength(0);
+    expect(result.idleResources[0]?.estimatedMonthlySavings).toBe(120);
+    expect(result.idleResources[0]?.evidence?.caveat).toContain('não comprova');
   });
 
-  it('keeps a resource whose billing stopped, states it explicitly and claims no savings', () => {
+  it('does not infer stopped billing from an earlier month without charges', () => {
     const idle = buildIdle({ estimatedMonthlySavings: 300 });
     const ledger = ledgerFor(idle.resource.id, { '2026-05': 210.5, '2026-06': 0, '2026-07': 0 }, [
       '2026-05',
@@ -95,12 +97,9 @@ describe('CostReconciliationService', () => {
     const result = service.reconcile([idle], ledger);
     const [reconciled] = result.idleResources;
 
-    expect(result.stopped).toHaveLength(1);
-    expect(result.stopped[0]?.lastMonthWithCost).toBe('2026-05');
-    expect(reconciled?.estimatedMonthlySavings).toBe(0);
-    expect(reconciled?.reason).toContain('sem custo faturado desde maio de 2026');
-    expect(reconciled?.evidence?.savingsBasis).toBe('observed-cost');
-    expect(reconciled?.evidence?.billed?.billingStopped).toBe(true);
+    expect(result.stopped).toHaveLength(0);
+    expect(reconciled?.estimatedMonthlySavings).toBe(300);
+    expect(reconciled?.evidence?.caveat).toContain('não comprova');
   });
 
   it('caps the estimate at the cost actually billed in the latest month', () => {
@@ -159,13 +158,25 @@ describe('CostReconciliationService', () => {
     expect(reconciled?.estimatedMonthlySavings).toBe(12);
   });
 
-  it('leaves findings untouched when there is no cost data to reconcile against', () => {
+  it('marks findings unverified when there is no complete month', () => {
     const idle = buildIdle();
     const ledger: ResourceCostLedger = { currency: 'BRL', months: [], resources: {} };
 
     const result = service.reconcile([idle], ledger);
 
-    expect(result.idleResources).toEqual([idle]);
+    expect(result.idleResources[0]?.estimatedMonthlySavings).toBe(idle.estimatedMonthlySavings);
+    expect(result.idleResources[0]?.evidence?.caveat).toContain('Nenhum mês completo');
     expect(result.discarded).toHaveLength(0);
+  });
+
+  it('uses the last complete month rather than the open month', () => {
+    const idle = buildIdle({ estimatedMonthlySavings: 200 });
+    const ledger = {
+      ...ledgerFor(idle.resource.id, { '2026-06': 100, '2026-07': 10 }, ['2026-06', '2026-07']),
+      completeMonths: ['2026-06'],
+    };
+    const [reconciled] = service.reconcile([idle], ledger).idleResources;
+    expect(reconciled?.estimatedMonthlySavings).toBe(100);
+    expect(reconciled?.evidence?.billed?.latestMonth).toBe('2026-06');
   });
 });

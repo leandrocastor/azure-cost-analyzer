@@ -17,10 +17,22 @@ const buildResource = (overrides: Partial<Resource> = {}): Resource => ({
 const buildLedger = (entries: [string, number][]): ResourceCostLedger => ({
   currency: 'BRL',
   months: ['2026-08'],
+  completeMonths: ['2026-08'],
   resources: Object.fromEntries(entries.map(([id, amount]) => [id.toLowerCase(), { '2026-08': amount }])),
 });
 
 describe('UnitEconomicsService', () => {
+  it('uses the last complete month and omits the report if none is available', () => {
+    const resource = buildResource({ id: 'r1', tags: { app: 'checkout' } });
+    const ledger: ResourceCostLedger = {
+      currency: 'BRL', months: ['2026-07', '2026-08'], completeMonths: ['2026-07'],
+      resources: { r1: { '2026-07': 100, '2026-08': 10 } },
+    };
+    const service = new UnitEconomicsService();
+    expect(service.build([resource], ledger)?.taggedMonthlyCost).toBe(100);
+    expect(service.build([resource], { ...ledger, completeMonths: [] })).toBeUndefined();
+  });
+
   it('groups real billed cost by the first tag key actually used in the estate', () => {
     const resources = [
       buildResource({ id: 'r1', name: 'vm-1', tags: { app: 'checkout' } }),

@@ -38,6 +38,7 @@ export class FinOpsMaturityScoreService {
     governance: GovernanceReport;
     aging: AgingReport;
     forgottenEnvironments: ForgottenEnvironmentReport;
+    coverageComplete?: boolean;
   }): FinOpsMaturityScore {
     const { waf, governance, aging, forgottenEnvironments } = input;
 
@@ -45,55 +46,67 @@ export class FinOpsMaturityScoreService {
     const environmentCoverage = governance.coverage.find((item) => item.tagKey === 'environment');
     const costCenterCoverage = governance.coverage.find((item) => item.tagKey === 'costCenter');
 
-    const ownerScore = ownerCoverage ? clampScore((1 - ownerCoverage.missingPercent) * 100) : 100;
+    const hasResources = governance.resourcesInspected > 0 && input.coverageComplete === true;
+    const ownerScore = hasResources && ownerCoverage ? clampScore((1 - ownerCoverage.missingPercent) * 100) : null;
     const envCostCenterScore =
-      environmentCoverage && costCenterCoverage
+      hasResources && environmentCoverage && costCenterCoverage
         ? clampScore((1 - (environmentCoverage.missingPercent + costCenterCoverage.missingPercent) / 2) * 100)
-        : 100;
+        : null;
 
-    const resourcesInspected = Math.max(1, governance.resourcesInspected);
-    const riskyResourceCount = aging.resources.length + forgottenEnvironments.resources.length;
-    const agingScore = clampScore((1 - riskyResourceCount / resourcesInspected) * 100);
+    const riskyResourceCount = new Set(
+      [...aging.resources, ...forgottenEnvironments.resources].map((resource) => resource.resourceId.toLowerCase()),
+    ).size;
+    const agingScore = hasResources && aging.resourcesWithConfirmedAge === governance.resourcesInspected
+      ? clampScore((1 - riskyResourceCount / governance.resourcesInspected) * 100)
+      : null;
 
     const dimensions: MaturityDimension[] = [
       {
         name: 'Otimização de custos (WAF Cost Optimization)',
-        score: Number(waf.score.toFixed(1)),
+        score: input.coverageComplete ? Number(waf.score.toFixed(1)) : null,
         weight: WEIGHTS.wafOptimization,
-        evidence: `Nota ${waf.score.toFixed(0)}/100 no scorecard WAF (grau ${waf.grade}).`,
+        evidence: input.coverageComplete
+          ? `Nota ${waf.score.toFixed(0)}/100 no scorecard WAF (grau ${waf.grade}).`
+          : 'Cobertura parcial ou mês completo indisponível; não há dados suficientes para avaliar esta dimensão.',
       },
       {
         name: 'Cobertura de tag de responsável (owner)',
-        score: Number(ownerScore.toFixed(1)),
+        score: ownerScore === null ? null : Number(ownerScore.toFixed(1)),
         weight: WEIGHTS.ownerTagging,
-        evidence: ownerCoverage
+        evidence: ownerScore !== null && ownerCoverage
           ? `${(ownerCoverage.missingPercent * 100).toFixed(0)}% dos recursos inspecionados não têm tag de responsável.`
           : 'Nenhum recurso inspecionado para avaliar a tag de responsável.',
       },
       {
         name: 'Cobertura de tags de ambiente e centro de custo',
-        score: Number(envCostCenterScore.toFixed(1)),
+        score: envCostCenterScore === null ? null : Number(envCostCenterScore.toFixed(1)),
         weight: WEIGHTS.environmentAndCostCenterTagging,
         evidence:
-          environmentCoverage && costCenterCoverage
+          envCostCenterScore !== null && environmentCoverage && costCenterCoverage
             ? `${(environmentCoverage.missingPercent * 100).toFixed(0)}% sem tag de ambiente e ${(costCenterCoverage.missingPercent * 100).toFixed(0)}% sem tag de centro de custo.`
             : 'Nenhum recurso inspecionado para avaliar ambiente/centro de custo.',
       },
       {
         name: 'Controle de recursos envelhecidos e ambientes esquecidos',
-        score: Number(agingScore.toFixed(1)),
+        score: agingScore === null ? null : Number(agingScore.toFixed(1)),
         weight: WEIGHTS.agingAndForgottenControl,
-        evidence: `${riskyResourceCount} de ${governance.resourcesInspected} recurso(s) inspecionados são envelhecidos e sem responsável ou ambientes não produtivos esquecidos, ambos com custo faturado confirmado.`,
+        evidence: agingScore === null
+          ? 'Dados insuficientes para avaliar recursos envelhecidos e ambientes esquecidos.'
+          : `${riskyResourceCount} de ${governance.resourcesInspected} recurso(s) inspecionados são envelhecidos e sem responsável ou ambientes não produtivos esquecidos, ambos com custo faturado confirmado.`,
       },
     ];
 
-    const score = clampScore(dimensions.reduce((sum, dimension) => sum + dimension.score * dimension.weight, 0));
+    const score = dimensions.every((dimension) => dimension.score !== null)
+      ? clampScore(dimensions.reduce((sum, dimension) => sum + (dimension.score ?? 0) * dimension.weight, 0))
+      : null;
 
     return FinOpsMaturityScoreSchema.parse({
-      score: Number(score.toFixed(1)),
-      grade: this.toGrade(score),
+      score: score === null ? null : Number(score.toFixed(1)),
+      grade: score === null ? null : this.toGrade(score),
       dimensions,
-      summary: `Maturidade FinOps calculada a partir de ${dimensions.length} dimensões já validadas neste relatório (WAF, cobertura de tags e controle de recursos de risco), sem nenhuma métrica nova estimada.`,
+      summary: score === null
+        ? 'Maturidade não avaliada: faltam dados para uma ou mais dimensões. O inventário cobre somente os tipos inspecionados.'
+        : `Maturidade FinOps calculada a partir de ${dimensions.length} dimensões no escopo dos tipos de recursos inspecionados; não representa necessariamente todo o ambiente.`,
     });
   }
 

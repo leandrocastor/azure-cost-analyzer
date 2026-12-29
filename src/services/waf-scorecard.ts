@@ -101,12 +101,14 @@ export class WafScorecardService {
     const failed = checks.filter((check) => check.status === 'fail').length;
     const partial = checks.filter((check) => check.status === 'partial').length;
     const passed = checks.filter((check) => check.status === 'pass').length;
+    const unavailable = checks.filter((check) => check.status === 'not-applicable').length;
+    const limitation = ` ${unavailable} controle(s) não avaliados; o inventário cobre somente os tipos inspecionados.`;
 
     if (failed === 0 && partial === 0) {
-      return `Pilar Cost Optimization com ${score.toFixed(0)} de 100. Todos os ${passed} controles avaliados estão em conformidade.`;
+      return `Pilar Cost Optimization com ${score.toFixed(0)} de 100. Todos os ${passed} controles avaliados estão em conformidade.${limitation}`;
     }
 
-    return `Pilar Cost Optimization com ${score.toFixed(0)} de 100: ${passed} controles em conformidade, ${partial} parciais e ${failed} não atendidos.`;
+    return `Pilar Cost Optimization com ${score.toFixed(0)} de 100: ${passed} controles em conformidade, ${partial} parciais e ${failed} não atendidos.${limitation}`;
   }
 
   /** CO:05 — spend must be continuously optimized, so idle waste stays marginal. */
@@ -116,15 +118,35 @@ export class WafScorecardService {
     const ratio = percent(waste, total);
     const weight = 20;
 
-    if (total <= 0) {
+    const [start, end] = input.costs.period.split('..');
+    const startDate = new Date(`${start}T00:00:00Z`);
+    const endDate = new Date(`${end}T00:00:00Z`);
+    const month = start?.slice(0, 7);
+    const lastDay = Number.isFinite(startDate.getTime())
+      ? new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0)).getUTCDate()
+      : 0;
+    const sameClosedMonth =
+      Number.isFinite(endDate.getTime()) && start?.endsWith('-01') && end?.slice(0, 7) === month &&
+      endDate.getUTCDate() === lastDay && month !== undefined &&
+      month < new Date().toISOString().slice(0, 7);
+    const billingIds = input.idleResources.flatMap((item) =>
+      (item.resource.billingResourceIds ?? [item.resource.id]).map((id) => id.toLowerCase()),
+    );
+    const distinctBillingIds = new Set(billingIds).size === billingIds.length;
+    const comparableEstimates = input.idleResources.every((item) =>
+      item.evidence?.billed?.currency === input.costs.currency &&
+      item.evidence.billed.latestMonth === month,
+    );
+
+    if (total <= 0 || !sameClosedMonth || !distinctBillingIds || !comparableEstimates) {
       return this.buildCheck({
         id: 'waste-ratio',
         code: 'CO:05',
         title: 'Desperdício sob controle',
         status: 'not-applicable',
-        evidence: 'Custos indisponíveis no período, portanto a proporção de desperdício não pôde ser calculada.',
+        evidence: 'Proporção não avaliada: são necessários custos de um único mês fechado e estimativas conciliadas na mesma moeda e competência, sem unidades de cobrança sobrepostas.',
         impact: 'high',
-        recommendation: 'Garanta acesso de Cost Management Reader para que o desperdício possa ser medido em relação ao gasto.',
+        recommendation: 'Consulte um mês completo e concilie as estimativas por unidade de cobrança antes de calcular a proporção.',
         score: 0,
         weight,
       });
@@ -136,12 +158,12 @@ export class WafScorecardService {
       code: 'CO:05',
       title: 'Desperdício sob controle',
       status,
-      evidence: `Recursos ociosos representam ${num(ratio)}% do gasto do período (${money(waste, input.costs.currency)} de ${money(total, input.costs.currency)}).`,
+      evidence: `A economia mensal estimada representa ${num(ratio)}% do gasto observado no mês (${money(waste, input.costs.currency)} de ${money(total, input.costs.currency)}); não é economia confirmada.`,
       impact: 'high',
       recommendation:
         status === 'pass'
           ? 'Mantenha a revisão periódica de recursos ociosos.'
-          : `Reduza o desperdício para até ${WASTE_TOLERANCE_PERCENT}% do gasto aplicando as recomendações de maior ROI.`,
+          : `Priorize a validação das oportunidades para reduzir a proporção estimada a até ${WASTE_TOLERANCE_PERCENT}% do gasto.`,
       score: status === 'pass' ? weight : status === 'partial' ? weight / 2 : 0,
       weight,
     });

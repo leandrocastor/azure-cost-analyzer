@@ -99,6 +99,34 @@ describe('dashboard routes', () => {
     const response = await request(app).get('/');
     expect(response.status).toBe(200);
     expect(response.text).toContain('Azure Cost Analyzer Dashboard');
+    expect(response.text).toContain('<script src="/dashboard.js" defer></script>');
+    expect(response.text).not.toMatch(/\son(?:click|input|change)=/);
+    expect(response.headers['content-security-policy']).toContain("script-src 'self'");
+    const script = await request(app).get('/dashboard.js');
+    expect(script.status).toBe(200);
+    expect(script.text).toContain("addEventListener('click', loadAll)");
+  });
+
+  it('builds one consistent dashboard snapshot with both billing dimensions', async () => {
+    const detectAll = vi.fn(async () => mockIdleResources);
+    const queryCosts = vi.fn(async (_subscription: string, _start: string, _end: string, group: string) => ({
+      ...mockCostSummary,
+      currency: 'BRL',
+      byLocation: group === 'location' ? { brazilsouth: 1105 } : {},
+    }));
+    const snapshotApp = createDashboardApp({
+      subscriptionId: 'sub',
+      costAnalyzer: { queryCosts } as never,
+      resourceDetector: { detectAll } as never,
+      optimizer: { generateRecommendations: vi.fn(async () => mockRecommendations) } as never,
+    });
+    const response = await request(snapshotApp).get('/api/dashboard');
+    expect(response.status).toBe(200);
+    expect(response.body.costs.currency).toBe('BRL');
+    expect(response.body.estimateCurrency).toBe('USD');
+    expect(response.body.byLocation).toEqual({ brazilsouth: 1105 });
+    expect(detectAll).toHaveBeenCalledTimes(1);
+    expect(queryCosts.mock.calls.map((call) => call[3]).sort()).toEqual(['location', 'service']);
   });
 
   it('validates invalid costs query parameters', async () => {
@@ -127,11 +155,17 @@ describe('dashboard routes', () => {
     expect(response.text).toContain('Azure Cost Analyzer Dashboard');
   });
 
-  it('includes CORS headers in API responses', async () => {
+  it('does not expose dashboard data to cross-origin browser scripts', async () => {
     const response = await request(app)
       .get('/api/summary')
       .set('Origin', 'http://localhost:3001');
-    expect(response.headers['access-control-allow-origin']).toBeDefined();
+    expect(response.status).toBe(403);
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('rejects non-local Host headers to prevent DNS rebinding', async () => {
+    const response = await request(app).get('/api/summary').set('Host', 'example.invalid');
+    expect(response.status).toBe(403);
   });
 
   it('rate-limits the static asset fallback after 120 requests', async () => {
@@ -172,6 +206,7 @@ describe('dashboard routes', () => {
       } as never,
     });
     expect(server.listening).toBe(true);
+    expect(server.address()).toMatchObject({ address: '127.0.0.1' });
     await new Promise<void>((resolve, reject) => {
       server.close((error) => {
         if (error) {
@@ -185,7 +220,7 @@ describe('dashboard routes', () => {
 
   it('rejects a second server binding on an already occupied port', async () => {
     const blocker = createServer();
-    await new Promise<void>((resolve) => blocker.listen(0, resolve));
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
     const address = blocker.address();
     const occupiedPort = typeof address === 'object' && address ? address.port : 0;
 

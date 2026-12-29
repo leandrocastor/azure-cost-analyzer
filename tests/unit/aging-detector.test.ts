@@ -21,6 +21,7 @@ const buildResource = (overrides: Partial<Resource> = {}): Resource => ({
 const buildLedger = (resourceId: string, amount: number): ResourceCostLedger => ({
   currency: 'BRL',
   months: ['2026-06', '2026-07', '2026-08'],
+  completeMonths: ['2026-06', '2026-07'],
   resources: { [resourceId.toLowerCase()]: { '2026-06': amount, '2026-07': amount, '2026-08': amount } },
 });
 
@@ -98,10 +99,10 @@ describe('AgingDetectorService', () => {
     expect(report.resources[0]?.isIdle).toBe(true);
   });
 
-  it('summarizes with zero findings when nothing matches', () => {
+  it('reports missing billing coverage instead of claiming no findings', () => {
     const report = new AgingDetectorService().detect([], new Map(), { currency: 'BRL', months: [], resources: {} }, [], NOW);
 
     expect(report.resources).toHaveLength(0);
-    expect(report.summary).toContain('Nenhum recurso');
+    expect(report.summary).toContain('indisponível');
   });
 });
