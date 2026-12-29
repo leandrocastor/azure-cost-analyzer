@@ -79,28 +79,29 @@ O HTML padrão é `azure-cost-investigation.html`; JSON vai para stdout quando `
 - **Unit Economics**: custo faturado real agrupado por aplicação/cliente/projeto (via tags já em uso no ambiente), aparecendo apenas quando essa convenção de tags existe
 - **FinOps Maturity Score**: nota de 0 a 100 (com pesos fixos e documentados) que resume otimização de custos, tagging de responsável, tagging de ambiente/centro de custo e controle de recursos envelhecidos/esquecidos em um único indicador executivo
 - **Playbooks seguros de remediação**: cada plano de remediação inclui análise de impacto, critério de sucesso e quando não executar a ação, além de pré-checagem, aplicação e rollback
-- Recomendações de otimização priorizadas com pontuação de ROI, risco e esforço
+- Recomendações de otimização priorizadas com pontuação heurística, risco e esforço. O campo legado `roi` é uma pontuação de prioridade, não ROI financeiro.
 - **Sumário executivo automático** em linguagem natural, no topo do relatório
 - **Plano de remediação executável**: comandos `az` prontos, com verificação prévia, rollback e trechos equivalentes em Terraform e Bicep, mais um script `apply-remediation.sh` que roda em modo simulação por padrão
 - **Comparativo entre execuções** (cost diff): o que mudou desde o último relatório e qual service ou resource group causou a variação
 - **Desperdício por responsável** (showback/chargeback): atribuição do desperdício via tags de owner/team/cost center, com indicador de cobertura de tags
-- **Economia calculada com preço real do Azure**: as estimativas vêm da Retail Prices API na moeda de faturamento, e não de médias fixas por tipo de recurso
+- **Estimativas de economia**: usa preços da Retail Prices API quando disponíveis e indica quando recorre a valores heurísticos
 - **Evidência auditável em cada achado**: janela de observação, número de pontos coletados, métricas usadas, origem do preço e nível de confiança
 - **Scorecard do Well-Architected Framework** (pilar Cost Optimization): nota de 0 a 100, conceito de A a E e oito controles avaliados individualmente
-- **Custo da inação**: ao comparar com um relatório anterior, mostra quanto cada recomendação ignorada já custou e quanto custará em 12 meses
-- API do dashboard em Express com placeholder de frontend estático
+- **Custo da inação**: ao comparar relatórios, apresenta estimativas retrospectivas e projeções, não perdas comprovadas ou economia realizada
+- Dashboard local em Express com análise, alertas de cobertura e detalhamento de custos
 - TypeScript estrito, validação com Zod, logging com Winston, cobertura com Vitest, ESLint e Prettier
 
 ## Instalação
 
 Há duas formas de executar o Azure Cost Analyzer, dependendo do seu cenário.
+É necessário Node.js 22 ou superior.
 
 ### Opção 1 — Instalação padrão (uso recorrente)
 
 Ideal para máquinas de desenvolvimento ou ambientes onde você vai rodar o CLI com frequência.
 
 ```bash
-npm install
+npm ci
 npm run build
 npm install -g .
 ```
@@ -205,6 +206,8 @@ cost-analyzer recommend --min-savings 50 --max-risk medium --limit 10
 cost-analyzer dashboard --port 3000 --open
 ```
 
+O servidor escuta apenas em `127.0.0.1`; não possui autenticação e não deve ser exposto por proxy. Os custos usam a moeda de faturamento e as estimativas do dashboard usam preços em USD.
+
 APIs do dashboard:
 
 - `GET /health`
@@ -240,7 +243,7 @@ Sem `--subscription`, todas as assinaturas habilitadas visíveis à identidade a
 
 #### Plano de remediação
 
-Junto ao HTML é gravado um `apply-remediation.sh` no mesmo diretório. Ele **não altera nada por padrão**: roda em modo simulação e apenas imprime os comandos.
+O HTML é criado com permissão `0600` em sistemas POSIX e não sobrescreve arquivos existentes. Junto ao HTML é gravado um `apply-remediation.sh` privado no mesmo diretório; se já existir, ele não será sobrescrito. O script **não altera nada por padrão**: roda em modo simulação e apenas imprime os comandos.
 
 ```bash
 # 1. Revise o que seria executado
@@ -289,7 +292,7 @@ O relatório também mostra a cobertura de tags de responsável, que é o princi
 
 #### Preço real e evidência
 
-A economia estimada de cada achado é resolvida na [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices), que é pública, não exige autenticação e não consome a cota do tenant. Um disco Premium de 128 GB é cobrado pelo tier P10, e uma VM `Standard_D2s_v3` custa muito mais do que uma `Standard_B1s` — a diferença aparece no relatório em vez de ser achatada em uma média.
+Quando disponível, o preço para estimar cada achado é obtido na [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices), que é pública, não exige autenticação e não consome a cota do tenant. Quando não é possível determinar o preço, a base heurística é identificada na evidência.
 
 Cada achado carrega a evidência que o sustenta:
 

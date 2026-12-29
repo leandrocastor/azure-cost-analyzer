@@ -119,6 +119,9 @@ const mergeResourceLedgers = (ledgers: ResourceCostLedger[]): ResourceCostLedger
     coveredMonths: [
       ...new Set(ledgers.flatMap((ledger) => ledger.coveredMonths ?? ledger.months)),
     ].sort(),
+    completeMonths: (ledgers[0]?.completeMonths ?? []).filter((month) =>
+      ledgers.every((ledger) => ledger.completeMonths?.includes(month)),
+    ),
     resources: {},
   };
 
@@ -222,6 +225,7 @@ export default class ExportCommand extends Command {
       const perSubscriptionCosts: CostSummary[] = [];
       const idleResources: IdleResource[] = [];
       const warnings: string[] = [];
+      let detectorCoverageComplete = true;
       const analyzedSubscriptions: AccessibleSubscription[] = [];
       const inventory: Resource[] = [];
       const resourceLedgers: ResourceCostLedger[] = [];
@@ -285,12 +289,29 @@ export default class ExportCommand extends Command {
           );
         }
 
-        if (businessMetrics) {
-          if (!subscriptionCostSucceeded) {
+        if (
+          flags.currency && subscriptionBillingCurrency &&
+          flags.currency.toUpperCase() !== subscriptionBillingCurrency.toUpperCase()
+        ) {
+          throw new Error(
+            `Retail pricing currency ${flags.currency.toUpperCase()} does not match billing currency ${subscriptionBillingCurrency.toUpperCase()} for "${subscription.displayName}". Currency conversion is not supported.`,
+          );
+        }
+
+        if (!subscriptionCostSucceeded) {
+          if (businessMetrics) {
             throw new Error(
               `A análise de custo por resultado exige acesso completo ao Cost Management. Custos não puderam ser consultados para "${subscription.displayName}".`,
             );
           }
+          warnings.push(
+            `Assinatura "${subscription.displayName}" excluída da análise financeira: a moeda de faturamento não pôde ser confirmada.`,
+          );
+          detectorCoverageComplete = false;
+          continue;
+        }
+
+        if (businessMetrics) {
           const subscriptionTagCosts = new Map<string, Awaited<ReturnType<CostAnalyzerService['queryCostsByTag']>>>();
           const tagKeys = new Map(
             businessMetrics.map((metric) => [metric.tagKey.toLowerCase(), metric.tagKey]),
@@ -318,11 +339,14 @@ export default class ExportCommand extends Command {
         let subscriptionFindings: IdleResource[] = [];
         try {
           subscriptionFindings = await resourceDetector.detectAll();
-          warnings.push(...(resourceDetector.getDetectionWarnings?.() ?? []).map(
+          const detectionWarnings = resourceDetector.getDetectionWarnings?.() ?? [];
+          if (detectionWarnings.length > 0) detectorCoverageComplete = false;
+          warnings.push(...detectionWarnings.map(
             (warning) => `${subscription.displayName}: ${warning}`,
           ));
           analyzed = true;
         } catch (error: unknown) {
+          detectorCoverageComplete = false;
           warnings.push(
             `Detecção de recursos ociosos indisponível para "${subscription.displayName}": ${error instanceof Error ? error.message : 'erro desconhecido'}`,
           );
@@ -347,6 +371,9 @@ export default class ExportCommand extends Command {
               Object.keys(queriedLedger.resources).length === 0 && subscriptionBillingCurrency
                 ? { ...queriedLedger, currency: subscriptionBillingCurrency }
                 : queriedLedger;
+            if (subscriptionBillingCurrency && ledger.currency !== subscriptionBillingCurrency) {
+              throw new Error(`Billing currencies do not match: ${subscriptionBillingCurrency} and ${ledger.currency}.`);
+            }
             resourceLedgers.push(ledger);
             resourceLedgersBySubscription.set(subscription.id.toLowerCase(), ledger);
 
@@ -399,7 +426,8 @@ export default class ExportCommand extends Command {
         try {
           inventory.push(...resourceDetector.getInventory());
         } catch {
-          // Governance checks simply see a smaller sample.
+          detectorCoverageComplete = false;
+          warnings.push(`Inventário indisponível para "${subscription.displayName}"; indicadores de governança podem estar incompletos.`);
         }
 
         if (analyzed) {
@@ -471,6 +499,9 @@ export default class ExportCommand extends Command {
         governance,
         aging,
         forgottenEnvironments,
+        coverageComplete: detectorCoverageComplete &&
+          resourceLedgers.length === analyzedSubscriptions.length &&
+          (mergedLedger.completeMonths?.length ?? 0) > 0,
       });
 
       // Anomalies are derived from the same cost entries already fetched per
@@ -560,16 +591,22 @@ export default class ExportCommand extends Command {
       });
 
       const outputPath = path.resolve(flags.output ?? defaultOutputPath());
-      await writeFile(outputPath, html, 'utf8');
+      await writeFile(outputPath, html, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
 
       let scriptPath: string | undefined;
       if (remediationPlans.length > 0) {
-        scriptPath = path.join(path.dirname(outputPath), 'apply-remediation.sh');
-        await writeFile(
-          scriptPath,
-          new RemediationService().buildApplyScript(remediationPlans),
-          { encoding: 'utf8', mode: 0o755 },
-        );
+        const candidate = path.join(path.dirname(outputPath), 'apply-remediation.sh');
+        try {
+          await writeFile(
+            candidate,
+            new RemediationService().buildApplyScript(remediationPlans),
+            { encoding: 'utf8', mode: 0o700, flag: 'wx' },
+          );
+          scriptPath = candidate;
+        } catch (error: unknown) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          warnings.push(`Script não gerado: ${candidate} já existe e não foi sobrescrito.`);
+        }
       }
 
       const completion = `Report generated at ${outputPath} (${analyzedSubscriptions.length} subscription${analyzedSubscriptions.length === 1 ? '' : 's'} analyzed)`;

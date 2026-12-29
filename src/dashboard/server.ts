@@ -2,7 +2,6 @@ import path from 'node:path';
 import { createServer, type Server } from 'node:http';
 
 import compression from 'compression';
-import cors from 'cors';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
@@ -55,7 +54,27 @@ export const createDashboardApp = (options: DashboardServerOptions = {}): Expres
   const optimizer = options.optimizer ?? new OptimizerService();
 
   app.use(helmet());
-  app.use(cors());
+  app.use((request, response, next) => {
+    const host = request.get('host');
+    const origin = request.get('origin');
+    if (!host || !['localhost', '127.0.0.1'].includes(request.hostname)) {
+      response.status(403).json({ error: 'Dashboard is available on localhost only' });
+      return;
+    }
+    if (origin) {
+      try {
+        const parsed = new URL(origin);
+        if (parsed.protocol !== 'http:' || parsed.host !== host) {
+          response.status(403).json({ error: 'Cross-origin access is not allowed' });
+          return;
+        }
+      } catch {
+        response.status(403).json({ error: 'Invalid origin' });
+        return;
+      }
+    }
+    next();
+  });
   app.use(compression());
   app.use(express.json());
   app.use(apiRateLimit);
@@ -92,7 +111,7 @@ export const startDashboardServer = async (options: DashboardServerOptions = {})
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, () => {
+    server.listen(port, '127.0.0.1', () => {
       server.removeListener('error', reject);
       resolve();
     });
@@ -105,6 +124,6 @@ export const startDashboardServer = async (options: DashboardServerOptions = {})
 
   process.once('SIGINT', () => shutdown('SIGINT'));
   process.once('SIGTERM', () => shutdown('SIGTERM'));
-  logger.info('Dashboard server started', { port });
+  logger.info('Dashboard server started', { port, host: '127.0.0.1' });
   return server;
 };

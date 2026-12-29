@@ -35,6 +35,8 @@ export type ResourceCostLedger = {
   months: string[];
   /** Every month covered by the query, including months with no billed rows. */
   coveredMonths?: string[];
+  /** Fully queried calendar months that have ended, not necessarily finalized invoices. */
+  completeMonths?: string[];
   resources: Record<string, Record<string, number>>;
 };
 
@@ -287,9 +289,9 @@ export class CostAnalyzerService {
       for (const row of result.rows ?? []) {
         const period = this.readMonth(row, columns);
         const tagValue = tagColumn ? this.readColumn(row, columns, [tagColumn]) : undefined;
-        const amount = Number(this.readColumn(row, columns, ['PreTaxCost', 'Cost', 'totalCost']));
-        const currency = this.readColumn(row, columns, ['Currency', 'BillingCurrency']);
-        if (!period || !tagValue || !Number.isFinite(amount) || !currency) {
+        const amount = this.readAmount(row, columns);
+        const currency = this.readCurrency(row, columns);
+        if (!period || !tagValue) {
           throw new Error(
             `Cost Management returned an incomplete tagged-cost row for "${tagKey}".`,
           );
@@ -325,11 +327,12 @@ export class CostAnalyzerService {
     const columns = (result.columns ?? []).map((column) => column.name ?? '');
     const rows = result.rows ?? [];
     this.assertSingleCurrency(
-      rows.map((row) => this.readColumn(row, columns, ['Currency', 'BillingCurrency']) ?? 'USD'),
+      rows.map((row) => this.readCurrency(row, columns)),
     );
     const resources: Record<string, Record<string, number>> = {};
     const months = new Set<string>();
     const coveredMonths = new Set<string>();
+    const completeMonths = new Set<string>();
     const start = new Date(startDate);
     const end = new Date(endDate);
     for (
@@ -338,10 +341,17 @@ export class CostAnalyzerService {
       month.setUTCMonth(month.getUTCMonth() + 1)
     ) {
       coveredMonths.add(month.toISOString().slice(0, 7));
+      const monthEnd = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0));
+      if (month >= start && monthEnd <= end && formatMonth(month) < formatMonth(new Date())) {
+        completeMonths.add(formatMonth(month));
+      }
     }
     let currency = 'USD';
 
     for (const row of rows) {
+      const amount = this.readAmount(row, columns);
+      const month = this.readMonth(row, columns);
+      if (!month) throw new Error('Cost Management returned a resource-cost row with an invalid month.');
       const resourceId = this.readColumn(row, columns, ['ResourceId']);
       if (!resourceId) {
         // Subscription-level charges carry no resource ID and cannot be reconciled
@@ -349,19 +359,7 @@ export class CostAnalyzerService {
         continue;
       }
 
-      const month = this.readMonth(row, columns);
-      if (!month) {
-        continue;
-      }
-
-      const amount = Number(
-        this.readColumn(row, columns, ['PreTaxCost', 'Cost', 'totalCost']) ?? 0,
-      );
-      if (!Number.isFinite(amount)) {
-        continue;
-      }
-
-      currency = this.readColumn(row, columns, ['Currency', 'BillingCurrency']) ?? currency;
+      currency = this.readCurrency(row, columns);
       months.add(month);
 
       const bucket = (resources[resourceId.toLowerCase()] ??= {});
@@ -372,6 +370,7 @@ export class CostAnalyzerService {
       currency,
       months: [...months].sort(),
       coveredMonths: [...coveredMonths].sort(),
+      completeMonths: [...completeMonths].sort(),
       resources,
     };
   }
@@ -386,11 +385,15 @@ export class CostAnalyzerService {
       return undefined;
     }
 
-    if (/^\d{8}$/.test(raw)) {
-      return `${raw.slice(0, 4)}-${raw.slice(4, 6)}`;
-    }
-    if (/^\d{6}$/.test(raw)) {
-      return `${raw.slice(0, 4)}-${raw.slice(4, 6)}`;
+    if (/^\d{6}(\d{2})?$/.test(raw)) {
+      const year = Number(raw.slice(0, 4));
+      const month = Number(raw.slice(4, 6));
+      const day = raw.length === 8 ? Number(raw.slice(6, 8)) : 1;
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+        return undefined;
+      }
+      return formatMonth(date);
     }
 
     const parsed = new Date(raw);
@@ -469,43 +472,45 @@ export class CostAnalyzerService {
   }
 
   /**
-   * Detects anomalous cost spikes using a z-score threshold above 2, aggregating
-   * entries to real per-month totals first (the raw entries are broken down by
-   * service and resource group, so summing every row for a month is what yields
-   * the actual monthly total).
+   * Detects spikes against at least three preceding consecutive closed months.
    */
   public detectAnomalies(entries: CostEntry[]): CostAnomaly[] {
     this.assertSingleCurrency(entries.map((entry) => entry.currency));
-    const monthlyTotals = this.sumByKey(entries, (entry) => entry.date);
+    const closedEntries = entries
+      .map((entry) => ({ ...entry, date: entry.date.slice(0, 7) }))
+      .filter((entry) => /^\d{4}-(0[1-9]|1[0-2])$/.test(entry.date) && entry.date < formatMonth(new Date()));
+    const monthlyTotals = this.sumByKey(closedEntries, (entry) => entry.date);
     const months = [...monthlyTotals.keys()].sort();
-    if (months.length < 2) {
+    if (months.length < 4) {
       return [];
     }
-
-    const amounts = months.map((month) => monthlyTotals.get(month) ?? 0);
-    const average = amounts.reduce((sum, amount) => sum + amount, 0) / amounts.length;
-    const variance =
-      amounts.reduce((sum, amount) => sum + (amount - average) ** 2, 0) / amounts.length;
-    const standardDeviation = Math.sqrt(variance);
-
-    if (standardDeviation === 0) {
-      return [];
-    }
-
-    // Root causes are attributed only from the breakdown already present in
-    // the same entries used to detect the spike: no extra Azure call, and
-    // nothing beyond what the billing data itself shows.
-    const byServicePerMonth = this.sumByMonthAndKey(entries, (entry) => entry.service);
-    const byResourceGroupPerMonth = this.sumByMonthAndKey(entries, (entry) => entry.resourceGroup);
 
     return months
-      .map((month) => {
+      .map((month, index) => {
+        const baseline = months.slice(Math.max(0, index - 5), index);
+        if (baseline.length < 3) return null;
+        const monthNumber = (value: string): number =>
+          Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7));
+        if ([...baseline, month].some((value, i, all) =>
+          i > 0 && monthNumber(value) - monthNumber(all[i - 1] ?? '') !== 1,
+        )) return null;
+        const amounts = baseline.map((value) => monthlyTotals.get(value) ?? 0);
+        const average = amounts.reduce((sum, amount) => sum + amount, 0) / amounts.length;
+        const variance = amounts.reduce((sum, amount) => sum + (amount - average) ** 2, 0) / amounts.length;
+        const standardDeviation = Math.sqrt(variance);
         const amount = monthlyTotals.get(month) ?? 0;
-        const deviation = (amount - average) / standardDeviation;
-        if (deviation <= 2) {
+        const delta = amount - average;
+        // A flat baseline has no defined z-score; require a material increase.
+        const deviation = standardDeviation === 0 ? null : delta / standardDeviation;
+        if (deviation === null
+          ? delta <= 1 || delta <= Math.abs(average) * 0.2
+          : deviation <= 2) {
           return null;
         }
 
+        const comparisonEntries = closedEntries.filter((entry) => baseline.includes(entry.date) || entry.date === month);
+        const byServicePerMonth = this.sumByMonthAndKey(comparisonEntries, (entry) => entry.service);
+        const byResourceGroupPerMonth = this.sumByMonthAndKey(comparisonEntries, (entry) => entry.resourceGroup);
         const rootCauses = [
           ...this.buildRootCauses('service', month, byServicePerMonth, amount - average),
           ...this.buildRootCauses(
@@ -521,7 +526,7 @@ export class CostAnalyzerService {
           amount,
           expectedAmount: average,
           deviation,
-          severity: deviation > 3 ? 'high' : deviation > 2.5 ? 'medium' : 'low',
+          severity: deviation === null || deviation > 3 ? 'high' : deviation > 2.5 ? 'medium' : 'low',
           rootCauses,
         } satisfies CostAnomaly;
       })
@@ -609,8 +614,18 @@ export class CostAnalyzerService {
    * Forecasts monthly costs using trailing average growth.
    */
   public async forecastCosts(months: 3 | 6 | 12): Promise<CostForecast[]> {
-    const trends = await this.analyzeTrends(Math.max(months, 6));
-    if (trends.length === 0) {
+    const trends = (await this.analyzeTrends(Math.max(months, 6)))
+      .filter((trend) => trend.period < formatMonth(new Date()));
+    if (trends.length < 3) {
+      return [];
+    }
+    const isConsecutive = trends.every((trend, index) => {
+      if (index === 0) return true;
+      const previous = trends[index - 1]?.period ?? '';
+      return Number(trend.period.slice(0, 4)) * 12 + Number(trend.period.slice(5, 7)) -
+        (Number(previous.slice(0, 4)) * 12 + Number(previous.slice(5, 7))) === 1;
+    });
+    if (!isConsecutive) {
       return [];
     }
 
@@ -640,7 +655,7 @@ export class CostAnalyzerService {
           period: formatMonth(futureDate),
           // A projection below zero is not meaningful for planning, so it is floored.
           forecastAmount: Number(Math.max(0, currentAmount).toFixed(2)),
-          confidence: Number(Math.max(0.5, 1 - Math.abs(avgGrowth)).toFixed(2)),
+          confidence: null,
           trend: avgGrowth > 0.02 ? 'up' : avgGrowth < -0.02 ? 'down' : 'flat',
         }),
       );
@@ -679,10 +694,14 @@ export class CostAnalyzerService {
 
   private toSummary(result: QueryResult, startDate: string, endDate: string): CostSummary {
     const entries = this.toEntries(result);
+    const first = entries[0];
+    if (!first) {
+      throw new Error('Cost Management returned no rows; the billing currency and total cannot be confirmed.');
+    }
     const summary: CostSummary = {
       period: `${startDate}..${endDate}`,
       totalAmount: 0,
-      currency: entries[0]?.currency ?? 'USD',
+      currency: first.currency,
       byService: {},
       byResourceGroup: {},
       byLocation: {},
@@ -711,34 +730,27 @@ export class CostAnalyzerService {
     const columns = (result.columns ?? []).map((column) => column.name ?? '');
     const rows = result.rows ?? [];
     const entries: CostEntry[] = [];
-    let skipped = 0;
-
     for (const row of rows) {
+      const hasDateColumn = columns.some((column) => ['UsageDate', 'BillingMonth', 'Date'].includes(column));
+      const month = this.readMonth(row, columns);
+      if (hasDateColumn && !month) {
+        throw new Error('Cost Management returned a cost row with an invalid month.');
+      }
       const parsed = CostEntrySchema.safeParse({
-        date:
-          this.readColumn(row, columns, ['UsageDate', 'Date']) ??
-          new Date().toISOString().slice(0, 10),
-        amount: Number(this.readColumn(row, columns, ['PreTaxCost', 'Cost', 'totalCost']) ?? 0),
-        currency: this.readColumn(row, columns, ['Currency', 'BillingCurrency']) ?? 'USD',
+        date: month ?? new Date().toISOString().slice(0, 7),
+        amount: this.readAmount(row, columns),
+        currency: this.readCurrency(row, columns),
         service: this.readDimension(row, columns, ['ServiceName']),
         resourceGroup: this.readDimension(row, columns, ['ResourceGroup']),
         location: this.readDimension(row, columns, ['ResourceLocation']),
         tags: {},
       });
 
-      // A single unexpected row must not discard the whole subscription's costs.
       if (parsed.success) {
         entries.push(parsed.data);
       } else {
-        skipped += 1;
+        throw new Error('Cost Management returned an invalid cost row.');
       }
-    }
-
-    if (skipped > 0) {
-      this.logger.warn('Ignoring cost rows that could not be parsed', {
-        skipped,
-        total: rows.length,
-      });
     }
 
     this.assertSingleCurrency(entries.map((entry) => entry.currency));
@@ -886,5 +898,22 @@ export class CostAnalyzerService {
 
     const text = String(value).trim();
     return text.length > 0 ? text : undefined;
+  }
+
+  private readAmount(row: unknown[], columns: string[]): number {
+    const raw = this.readColumn(row, columns, ['PreTaxCost', 'Cost', 'totalCost']);
+    const amount = raw === undefined ? NaN : Number(raw);
+    if (!Number.isFinite(amount)) {
+      throw new Error('Cost Management returned a cost row with a missing or invalid amount.');
+    }
+    return amount;
+  }
+
+  private readCurrency(row: unknown[], columns: string[]): string {
+    const currency = this.readColumn(row, columns, ['Currency', 'BillingCurrency']);
+    if (!currency || !/^[A-Za-z]{3}$/.test(currency)) {
+      throw new Error('Cost Management returned a cost row with a missing or invalid currency.');
+    }
+    return currency.toUpperCase();
   }
 }

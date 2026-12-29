@@ -25,7 +25,7 @@ const latestBilledAmount = (resourceId: string, ledger: ResourceCostLedger): num
   if (!months) {
     return 0;
   }
-  const latestMonth = ledger.months.at(-1);
+  const latestMonth = ledger.completeMonths?.at(-1);
   return latestMonth ? (months[latestMonth] ?? 0) : 0;
 };
 
@@ -107,9 +107,11 @@ export class AgingDetectorService {
     const oldestResourceAgeDays = findings.reduce((max, item) => Math.max(max, item.ageDays), 0);
 
     const summary =
-      findings.length === 0
-        ? 'Nenhum recurso envelhecido e sem responsável definido foi encontrado com custo faturado confirmado.'
-        : `${findings.length} recurso(s) com mais de ${AGING_THRESHOLD_DAYS} dias, sem tag de responsável e com custo faturado confirmado, somando ${totalMonthlyCostAtRisk.toFixed(2)} ${ledger.currency}/mês em risco de governança.`;
+      !ledger.completeMonths?.length
+        ? 'Avaliação financeira indisponível: nenhum mês completo de custos por recurso foi consultado.'
+        : findings.length === 0
+          ? 'Nenhum recurso envelhecido e sem responsável foi encontrado com custo observado no último mês completo, dentro do inventário inspecionado.'
+          : `${findings.length} recurso(s) com mais de ${AGING_THRESHOLD_DAYS} dias, sem tag de responsável e com custo observado no último mês completo, somando ${totalMonthlyCostAtRisk.toFixed(2)} ${ledger.currency} em risco de governança.`;
 
     return AgingReportSchema.parse({
       resources: findings,

@@ -29,14 +29,14 @@ export class InactionCostService {
    * savings figure of the current run so the number reflects today's prices.
    */
   public analyze(previous: ReportSnapshot, current: IdleResource[], now: Date = new Date()): InactionCost {
-    const previousById = new Map(previous.idleResources.map((item) => [item.resource.id, item]));
+    const previousById = new Map(previous.idleResources.map((item) => [item.resource.id.toLowerCase(), item]));
     const firstSeenAt = new Date(previous.generatedAt);
     const daysBetween = this.daysBetween(firstSeenAt, now);
 
     const stale: StaleRecommendation[] = [];
 
     for (const item of current) {
-      if (!previousById.has(item.resource.id)) {
+      if (!previousById.has(item.resource.id.toLowerCase())) {
         continue;
       }
 
@@ -54,8 +54,8 @@ export class InactionCostService {
 
     stale.sort((left, right) => right.wastedSoFar - left.wastedSoFar);
 
-    const currentIds = new Set(current.map((item) => item.resource.id));
-    const resolved = previous.idleResources.filter((item) => !currentIds.has(item.resource.id)).length;
+    const currentIds = new Set(current.map((item) => item.resource.id.toLowerCase()));
+    const notObserved = previous.idleResources.filter((item) => !currentIds.has(item.resource.id.toLowerCase())).length;
     const totalWasted = round(stale.reduce((sum, item) => sum + item.wastedSoFar, 0));
     const projectedAnnualWaste = round(stale.reduce((sum, item) => sum + item.monthlySavings, 0) * 12);
 
@@ -63,10 +63,11 @@ export class InactionCostService {
       comparedTo: previous.generatedAt,
       daysBetween,
       stale,
-      resolved,
+      resolved: null,
+      notObserved,
       totalWasted,
       projectedAnnualWaste,
-      summary: this.buildSummary({ stale: stale.length, resolved, totalWasted, daysBetween, projectedAnnualWaste }),
+      summary: this.buildSummary({ stale: stale.length, notObserved, totalWasted, daysBetween, projectedAnnualWaste }),
     });
   }
 
@@ -79,24 +80,24 @@ export class InactionCostService {
 
   private buildSummary(input: {
     stale: number;
-    resolved: number;
+    notObserved: number;
     totalWasted: number;
     daysBetween: number;
     projectedAnnualWaste: number;
   }): string {
     if (input.stale === 0) {
-      return input.resolved > 0
-        ? `Nenhuma recomendação ficou em aberto desde a análise anterior e ${input.resolved} foram resolvidas. Excelente cadência de otimização.`
-        : 'Nenhuma recomendação pendente desde a análise anterior.';
+      return input.notObserved > 0
+        ? `${input.notObserved} recomendação(ões) anteriores não foram observadas nesta execução; isso não comprova resolução.`
+        : 'Nenhuma recomendação anterior foi observada novamente nesta execução.';
     }
 
-    const resolvedText =
-      input.resolved > 0 ? ` No mesmo período, ${input.resolved} recomendação(ões) foram resolvidas.` : '';
+    const unobservedText =
+      input.notObserved > 0 ? ` ${input.notObserved} recomendação(ões) não foram observadas novamente; resolução não comprovada.` : '';
 
     return (
-      `${input.stale} recomendação(ões) continuam em aberto há ${input.daysBetween} dias, ` +
-      `acumulando ${input.totalWasted.toFixed(2)} em gasto evitável. ` +
-      `Mantido esse ritmo, o desperdício chega a ${input.projectedAnnualWaste.toFixed(2)} em 12 meses.${resolvedText}`
+      `${input.stale} recomendação(ões) foram observadas novamente após ${input.daysBetween} dias. ` +
+      `Estimativa retrospectiva não comprovada: ${input.totalWasted.toFixed(2)}; ` +
+      `projeção em 12 meses: ${input.projectedAnnualWaste.toFixed(2)}. Os valores podem se sobrepor.${unobservedText}`
     );
   }
 }

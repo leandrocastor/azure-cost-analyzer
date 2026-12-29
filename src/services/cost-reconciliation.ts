@@ -78,11 +78,15 @@ export class CostReconciliationService {
   private readonly logger = createLogger({ service: 'cost-reconciliation' });
 
   public reconcile(idleResources: IdleResource[], ledger: ResourceCostLedger): ReconciliationResult {
-    const latestMonth = ledger.months.at(-1);
+    const latestMonth = ledger.completeMonths?.at(-1);
     if (!latestMonth) {
-      // No cost data at all means there is nothing to reconcile against; keeping the
-      // estimates untouched is safer than discarding every finding.
-      return { idleResources, discarded: [], stopped: [] };
+      return {
+        idleResources: idleResources.map((idle) => this.markUnverified(
+          idle, 'Nenhum mês completo foi consultado; a economia permanece uma projeção não confirmada.',
+        )),
+        discarded: [],
+        stopped: [],
+      };
     }
 
     const kept: IdleResource[] = [];
@@ -115,22 +119,11 @@ export class CostReconciliationService {
       );
       const outcome = this.classify(billed);
 
-      if (outcome === 'never-billed') {
-        discarded.push({
-          resourceId: idle.resource.id,
-          name: idle.resource.name,
-          reason: 'Nenhum custo faturado no período: o recurso não gera cobrança.',
-        });
-        continue;
-      }
-
-      if (outcome === 'stopped') {
-        stopped.push({
-          resourceId: idle.resource.id,
-          name: idle.resource.name,
-          ...(billed.lastMonthWithCost ? { lastMonthWithCost: billed.lastMonthWithCost } : {}),
-        });
-        kept.push(this.markStopped(idle, billed));
+      if (outcome !== 'billed') {
+        kept.push(this.markUnverified(
+          idle,
+          'Nenhuma cobrança foi observada no último mês completo; isso não comprova que a cobrança atual cessou ou que o recurso é gratuito.',
+        ));
         continue;
       }
 
@@ -182,9 +175,8 @@ export class CostReconciliationService {
   }
 
   /**
-   * The resource is currently billed, so the saving is real. The estimate is capped at
-   * the observed monthly cost: no action can save more than the resource actually costs,
-   * and an estimate above the invoice is indefensible in a cost review.
+   * Caps the estimate at the latest fully queried historical month. This does not
+   * prove the current charge or that the projected saving can actually be captured.
    */
   private markBilled(idle: IdleResource, billed: BilledCost): IdleResource {
     const observedMonthly = billed.monthly[billed.latestMonth] ?? 0;
@@ -195,6 +187,10 @@ export class CostReconciliationService {
       ? {
           ...idle.evidence,
           billed,
+          caveat: [
+            idle.evidence.caveat,
+            'O custo do último mês completo é histórico e pode sofrer ajustes; a economia futura não está confirmada.',
+          ].filter(Boolean).join(' '),
           metrics: [
             ...idle.evidence.metrics,
             {
@@ -220,43 +216,12 @@ export class CostReconciliationService {
   }
 
   /**
-   * The resource was billed earlier in the period but is not billed anymore. There is no
-   * forward-looking saving to claim, yet hiding the finding would leave the reader
-   * wondering why a previously expensive resource vanished from the report.
-   */
-  private markStopped(idle: IdleResource, billed: BilledCost): IdleResource {
-    const lastMonth = billed.lastMonthWithCost;
-    const lastCost = lastMonth ? (billed.monthly[lastMonth] ?? 0) : 0;
-    const note = lastMonth
-      ? `sem custo faturado desde ${formatMonthLabel(lastMonth)}, quando custou ${money(lastCost, billed.currency)}`
-      : 'sem custo faturado no mês mais recente';
-
-    const evidence = idle.evidence
-      ? {
-          ...idle.evidence,
-          billed,
-          savingsBasis: 'observed-cost' as const,
-          savingsBasisDetail: `O recurso deixou de gerar custo durante o período analisado: ${note}. Não há economia futura a capturar, apenas confirmação de que a cobrança cessou.`,
-          confidence: 'high' as const,
-          caveat: 'Recurso mantido no relatório por transparência: gerou custo no período, mas não gera mais.',
-        }
-      : undefined;
-
-    return {
-      ...idle,
-      reason: `${idle.reason} — ${note}`,
-      estimatedMonthlySavings: 0,
-      ...(evidence ? { evidence } : {}),
-    };
-  }
-
-  /**
    * The resource has no rows in the cost data. That is not proof it is free: charges can
    * be absent because the resource is billed at another scope, or because usage has not
    * been emitted yet. The estimate is kept, but explicitly flagged as unverified so it is
    * never mistaken for a reconciled number.
    */
-  private markUnverified(idle: IdleResource): IdleResource {
+  private markUnverified(idle: IdleResource, caveat?: string): IdleResource {
     if (!idle.evidence) {
       return idle;
     }
@@ -266,9 +231,10 @@ export class CostReconciliationService {
       evidence: {
         ...idle.evidence,
         confidence: idle.evidence.confidence === 'high' ? 'medium' : idle.evidence.confidence,
-        caveat:
-          idle.evidence.caveat ??
-          'Não foi possível localizar cobranças deste recurso no Cost Management, então a economia é uma projeção não confirmada pela fatura.',
+        caveat: [
+          idle.evidence.caveat,
+          caveat ?? 'Não foi possível localizar cobranças deste recurso no Cost Management, então a economia é uma projeção não confirmada pela fatura.',
+        ].filter(Boolean).join(' '),
       },
     };
   }

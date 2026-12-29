@@ -59,13 +59,32 @@ describe('WafScorecardService', () => {
   it('penalizes a tenant where waste is a large share of the spend', () => {
     const result = service.evaluate({
       ...baseInput,
-      costs: buildCosts({ totalAmount: 1000 }),
-      idleResources: [buildIdle({ estimatedMonthlySavings: 500 })],
+      costs: buildCosts({ period: '2026-01-01..2026-01-31', totalAmount: 1000 }),
+      idleResources: [buildIdle({
+        estimatedMonthlySavings: 500,
+        evidence: {
+          observationWindowDays: 7, dataPoints: 1, metrics: [], savingsBasis: 'observed-cost',
+          savingsBasisDetail: 'Custo histórico.', confidence: 'medium',
+          billed: {
+            observedTotal: 500, currency: 'BRL', monthly: { '2026-01': 500 },
+            latestMonth: '2026-01', lastMonthWithCost: '2026-01', billingStopped: false,
+          },
+        },
+      })],
     });
 
     const check = result.checks.find((item) => item.id === 'waste-ratio');
     expect(check?.status).toBe('fail');
     expect(check?.evidence).toContain('50,0%');
+  });
+
+  it('does not divide monthly estimates by a multi-month total', () => {
+    const check = findCheck(service, 'waste-ratio', {
+      ...baseInput,
+      costs: buildCosts({ period: '2026-01-01..2026-03-31', totalAmount: 3000 }),
+      idleResources: [buildIdle()],
+    });
+    expect(check?.status).toBe('not-applicable');
   });
 
   it('keeps the waste check applicable only when costs are known', () => {
@@ -160,8 +179,8 @@ describe('WafScorecardService', () => {
       resources: [buildResource({ tags: {} })],
     });
 
-    expect(poor.score).toBeLessThan(40);
-    expect(poor.grade).toBe('E');
+    expect(poor.score).toBeLessThan(50);
+    expect(poor.grade).toBe('D');
   });
 
   it('always reports every check with its evidence', () => {

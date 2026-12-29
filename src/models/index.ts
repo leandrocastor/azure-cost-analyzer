@@ -46,7 +46,7 @@ export const CostAnomalySchema = z.object({
   date: z.string().min(1),
   amount: costAmount,
   expectedAmount: costAmount,
-  deviation: z.number().finite(),
+  deviation: z.number().finite().nullable(),
   severity: z.enum(['low', 'medium', 'high']),
   // Root cause is derived from the same period breakdown already fetched for
   // the anomalous date, never a separate estimate, so it can be missing when
@@ -57,7 +57,7 @@ export const CostAnomalySchema = z.object({
 export const CostForecastSchema = z.object({
   period: z.string().min(1),
   forecastAmount: nonNegativeNumber,
-  confidence: z.number().min(0).max(1),
+  confidence: z.number().min(0).max(1).nullable(),
   trend: z.enum(['up', 'down', 'flat']),
 });
 
@@ -396,7 +396,7 @@ export const StaleRecommendationSchema = z.object({
   monthlySavings: nonNegativeNumber,
   firstSeenAt: z.string().min(1),
   daysOpen: z.number().int().min(0),
-  /** Money already lost since the finding was first reported. */
+  /** Retrospective estimate, not a measured loss. */
   wastedSoFar: nonNegativeNumber,
 });
 
@@ -404,7 +404,8 @@ export const InactionCostSchema = z.object({
   comparedTo: z.string().min(1),
   daysBetween: z.number().int().min(0),
   stale: z.array(StaleRecommendationSchema),
-  resolved: z.number().int().min(0),
+  resolved: z.number().int().min(0).nullable(),
+  notObserved: z.number().int().min(0).default(0),
   totalWasted: nonNegativeNumber,
   projectedAnnualWaste: nonNegativeNumber,
   summary: z.string().min(1),
@@ -735,14 +736,14 @@ export const FinOpsInitiativeLedgerSchema = z.object({
  */
 export const MaturityDimensionSchema = z.object({
   name: z.string().min(1),
-  score: z.number().min(0).max(100),
+  score: z.number().min(0).max(100).nullable(),
   weight: z.number().min(0).max(1),
   evidence: z.string().min(1),
 });
 
 export const FinOpsMaturityScoreSchema = z.object({
-  score: z.number().min(0).max(100),
-  grade: z.enum(['A', 'B', 'C', 'D', 'E']),
+  score: z.number().min(0).max(100).nullable(),
+  grade: z.enum(['A', 'B', 'C', 'D', 'E']).nullable(),
   dimensions: z.array(MaturityDimensionSchema),
   summary: z.string().min(1),
 });

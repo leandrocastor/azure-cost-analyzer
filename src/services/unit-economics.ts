@@ -31,7 +31,7 @@ const latestBilledAmount = (resourceId: string, ledger: ResourceCostLedger): num
   if (!months) {
     return 0;
   }
-  const latestMonth = ledger.months.at(-1);
+  const latestMonth = ledger.completeMonths?.at(-1);
   return latestMonth ? (months[latestMonth] ?? 0) : 0;
 };
 
@@ -62,6 +62,7 @@ export class UnitEconomicsService {
   }
 
   public build(resources: Resource[], ledger: ResourceCostLedger): UnitEconomicsReport | undefined {
+    if (!ledger.completeMonths?.length) return undefined;
     const groupTagKey = this.resolveGroupTagKey(resources);
     if (!groupTagKey) {
       return undefined;
@@ -102,7 +103,7 @@ export class UnitEconomicsService {
     const summary =
       entries.length === 0
         ? `Nenhum recurso com a tag "${groupTagKey}" preenchida gera custo faturado no período.`
-        : `Custo faturado agrupado pela tag "${groupTagKey}": ${entries.length} valor(es) distintos, liderado por "${entries[0]?.key}" com ${entries[0]?.monthlyCost.toFixed(2)} ${ledger.currency}/mês.`;
+        : `Custo observado no último mês completo, agrupado pelas tags atuais "${groupTagKey}" dos recursos inspecionados: ${entries.length} valor(es) distintos, liderado por "${entries[0]?.key}" com ${entries[0]?.monthlyCost.toFixed(2)} ${ledger.currency}. As tags podem ter mudado desde a cobrança.`;
 
     return UnitEconomicsReportSchema.parse({
       groupTagKey,

@@ -2,15 +2,15 @@
 
 ## Development setup
 
-1. Install Node.js 20+.
-2. Run `npm install`.
+1. Install Node.js 22+.
+2. Run `npm ci`.
 3. Copy `.env.example` to `.env` and configure Azure access.
 4. Run `npm run lint`, `npm run test`, and `npm run build` before opening a pull request.
 
 Azure credentials are not required to develop or try the offline investigation:
 
 ```bash
-npm install
+npm ci
 node dist/cli/index.js investigate --demo --output ./investigation-demo.html
 npm test -- tests/unit/cost-investigation.test.ts tests/unit/investigate-command.test.ts
 ```

@@ -48,7 +48,7 @@ const latestBilledAmount = (resourceId: string, ledger: ResourceCostLedger): num
   if (!months) {
     return 0;
   }
-  const latestMonth = ledger.months.at(-1);
+  const latestMonth = ledger.completeMonths?.at(-1);
   return latestMonth ? (months[latestMonth] ?? 0) : 0;
 };
 
@@ -170,9 +170,11 @@ export class EnvironmentDetectorService {
     const totalMonthlyCostAtRisk = Number(findings.reduce((sum, item) => sum + item.monthlyCost, 0).toFixed(2));
 
     const summary =
-      findings.length === 0
-        ? 'Nenhum ambiente não produtivo esquecido foi encontrado com custo faturado confirmado.'
-        : `${findings.length} recurso(s) com nome ou tag de ambiente não produtivo, mais de ${FORGOTTEN_ENV_THRESHOLD_DAYS} dias e custo faturado confirmado, somando ${totalMonthlyCostAtRisk.toFixed(2)} ${ledger.currency}/mês.`;
+      !ledger.completeMonths?.length
+        ? 'Avaliação financeira indisponível: nenhum mês completo de custos por recurso foi consultado.'
+        : findings.length === 0
+          ? 'Nenhum candidato a ambiente não produtivo esquecido foi encontrado com custo observado no último mês completo, dentro do inventário inspecionado.'
+          : `${findings.length} recurso(s) com nome ou tag de ambiente não produtivo, mais de ${FORGOTTEN_ENV_THRESHOLD_DAYS} dias e custo observado no último mês completo, somando ${totalMonthlyCostAtRisk.toFixed(2)} ${ledger.currency}.`;
 
     return ForgottenEnvironmentReportSchema.parse({
       resources: findings,

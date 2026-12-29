@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { validEnv, mockCostSummary, mockIdleResources, mockRecommendations } from '../fixtures/mock-data';
@@ -109,6 +109,30 @@ describe('CLI command classes', () => {
     await expect(ExportCommand.run(['--output', reportOutputPath, '--no-remediation']))
       .rejects.toThrow('Mixed billing currencies');
     expect(existsSync(reportOutputPath)).toBe(false);
+  });
+
+  it('rejects retail pricing in a different currency from billing', async () => {
+    costAnalyzerMock.queryCosts.mockResolvedValue({ ...mockCostSummary, currency: 'BRL' });
+    await expect(ExportCommand.run([
+      '--output', reportOutputPath, '--subscription', 'sub-a', '--currency', 'USD', '--no-remediation',
+    ])).rejects.toThrow('does not match billing currency');
+    expect(existsSync(reportOutputPath)).toBe(false);
+  });
+
+  it('does not overwrite an existing report or remediation script', async () => {
+    writeFileSync(reportOutputPath, 'existing report');
+    await expect(ExportCommand.run([
+      '--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation',
+    ])).rejects.toThrow();
+    expect(readFileSync(reportOutputPath, 'utf8')).toBe('existing report');
+    unlinkSync(reportOutputPath);
+    writeFileSync(remediationScriptPath, 'existing script');
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a']);
+    expect(readFileSync(remediationScriptPath, 'utf8')).toBe('existing script');
+    if (process.platform !== 'win32') {
+      expect(statSync(reportOutputPath).mode & 0o777).toBe(0o600);
+    }
+    expect(spinner.warn).toHaveBeenCalledWith(expect.stringContaining('análise parcial'));
   });
 
   it('embeds detector coverage warnings in the exported report', async () => {
@@ -502,10 +526,25 @@ describe('CLI command classes', () => {
 
     expect(spinner.warn).toHaveBeenCalledWith(expect.stringContaining('análise parcial'));
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Custos indisponíveis para "Subscription A"'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('moeda de faturamento não pôde ser confirmada'));
+    expect(resourceDetectorMock.detectAll).toHaveBeenCalledTimes(1);
 
     const html = readFileSync(reportOutputPath, 'utf8');
     expect(html).toContain('Too many requests. Please retry.');
     warnSpy.mockRestore();
+  });
+
+  it('does not reconcile a ledger whose currency differs from the billing summary', async () => {
+    costAnalyzerMock.queryCosts.mockResolvedValue({ ...mockCostSummary, currency: 'BRL' });
+    costAnalyzerMock.queryResourceCosts.mockResolvedValue({
+      currency: 'USD', months: ['2026-01'], completeMonths: ['2026-01'],
+      resources: { '/subscriptions/sub/vm': { '2026-01': 100 } },
+    });
+    const warn = vi.spyOn(ExportCommand.prototype, 'warn').mockImplementation(() => undefined);
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Billing currencies do not match'));
+    expect(readFileSync(reportOutputPath, 'utf8')).not.toContain('"/subscriptions/sub/vm"');
+    warn.mockRestore();
   });
 
   it('writes an executable remediation script alongside the report', async () => {
@@ -553,11 +592,12 @@ describe('CLI command classes', () => {
 
   it('compares against a previously generated report', async () => {
     await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-3']);
-    const baseline = path.resolve(__dirname, '../fixtures/report-baseline.html');
+    const baseline = previousReportPath;
     writeFileSync(baseline, readFileSync(reportOutputPath, 'utf8'), 'utf8');
+    unlinkSync(reportOutputPath);
 
     costAnalyzerMock.queryCosts.mockResolvedValueOnce({ ...mockCostSummary, totalAmount: 1305 });
-    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-3', '--compare', baseline]);
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-3', '--compare', baseline, '--no-remediation']);
 
     const html = readFileSync(reportOutputPath, 'utf8');
     expect(html).toContain('"totalDelta":200');

@@ -62,11 +62,12 @@ describe('InactionCostService', () => {
     expect(result.totalWasted).toBe(0);
   });
 
-  it('counts findings that were resolved since the previous run', () => {
+  it('does not claim an unobserved finding was resolved', () => {
     const previous = buildSnapshot(NINETY_DAYS_AGO, [buildIdle('disk-a', 30), buildIdle('disk-b', 10)]);
     const result = service.analyze(previous, [buildIdle('disk-a', 30)], NOW);
 
-    expect(result.resolved).toBe(1);
+    expect(result.resolved).toBeNull();
+    expect(result.notObserved).toBe(1);
     expect(result.stale).toHaveLength(1);
   });
 
@@ -91,13 +92,14 @@ describe('InactionCostService', () => {
     expect(result.stale[0]?.monthlySavings).toBe(30);
   });
 
-  it('congratulates a tenant that closed everything', () => {
+  it('does not infer resolution when nothing is detected', () => {
     const previous = buildSnapshot(NINETY_DAYS_AGO, [buildIdle('disk-a', 30)]);
     const result = service.analyze(previous, [], NOW);
 
     expect(result.stale).toHaveLength(0);
-    expect(result.resolved).toBe(1);
-    expect(result.summary).toContain('resolvidas');
+    expect(result.resolved).toBeNull();
+    expect(result.notObserved).toBe(1);
+    expect(result.summary).toContain('não comprova resolução');
   });
 
   it('summarizes the accumulated debt in plain language', () => {
