@@ -525,33 +525,44 @@ export class ResourceDetectorService {
 
       for (const vm of stopped) {
         const normalized = this.normalizeResource(vm, 'Microsoft.Compute/virtualMachines');
-        const disks = this.attachedDiskIds(vm)
+        const diskIds = [...new Map(this.attachedDiskIds(vm).map((id) => [id.toLowerCase(), id])).values()];
+        const disks = diskIds
           .map((id) => disksById.get(id.toLowerCase()))
           .filter((disk): disk is ResourceLike => disk !== undefined);
 
-        if (disks.length === 0) {
+        if (diskIds.length === 0) {
           continue;
         }
 
         const resource = {
           ...normalized,
-          billingResourceIds: this.attachedDiskIds(vm),
+          billingResourceIds: diskIds,
         };
         this.inventory.set(resource.id, resource);
-        const monthlyCost = await this.sumDiskMonthlyCost(disks);
-        const totalGb = disks.reduce((sum, disk) => sum + Number(readProperty<number>(disk, 'diskSizeGB') ?? 0), 0);
+        const monthlyCost = disks.length === diskIds.length ? await this.sumDiskMonthlyCost(disks) : undefined;
+        const sizes = disks
+          .map((disk) => Number(readProperty<number>(disk, 'diskSizeGB') ?? 0))
+          .filter((size) => Number.isSafeInteger(size) && size > 0);
+        const totalGb = sizes.reduce((sum, size) => sum + size, 0);
 
         findings.push(
           await this.buildIdleResource({
             resource,
-            reason: 'VM desligada (deallocated), mas os discos continuam sendo cobrados',
+            reason: disks.length === diskIds.length
+              ? 'VM desligada (deallocated), mas os discos provisionados podem continuar gerando cobranças'
+              : 'VM desligada (deallocated) com discos referenciados; inventário de discos incompleto',
             metrics: [],
             idleScore: 90,
-            fallbackMonthlySavings: monthlyCost ?? 30 * disks.length,
+            fallbackMonthlySavings: monthlyCost ?? 30 * diskIds.length,
             observationWindowDays: 0,
             evidenceMetrics: [
-              { label: 'Discos anexados', value: disks.length, unit: 'discos' },
-              { label: 'Armazenamento provisionado', value: totalGb, unit: 'GB' },
+              { label: 'Discos anexados', value: diskIds.length, unit: 'discos' },
+              ...(disks.length === diskIds.length ? [] : [{ label: 'Discos disponíveis no inventário', value: disks.length, unit: 'discos' }]),
+              ...(sizes.length === 0 ? [] : [{
+                label: sizes.length === diskIds.length ? 'Armazenamento provisionado' : 'Armazenamento dos discos com tamanho conhecido',
+                value: totalGb,
+                unit: 'GB',
+              }]),
             ],
             ...(monthlyCost === undefined
               ? {}
@@ -591,7 +602,7 @@ export class ResourceDetectorService {
     for (const disk of disks) {
       const resource = this.toResource(disk, 'Microsoft.Compute/disks');
       const sizeGb = Number(readProperty<number>(disk, 'diskSizeGB') ?? 0);
-      const query = this.buildDiskPriceQuery(resource, sizeGb);
+      const query = this.buildDiskPriceQuery(resource, sizeGb, disk);
       const price = query ? await this.pricingService.getMonthlyPrice(query) : undefined;
 
       if (!price) {
@@ -656,8 +667,8 @@ export class ResourceDetectorService {
             idleScore: 95,
             fallbackMonthlySavings: 30,
             observationWindowDays: 0,
-            evidenceMetrics: sizeGb > 0 ? [{ label: 'Tamanho do disco', value: sizeGb, unit: 'GB' }] : [],
-            priceQuery: this.buildDiskPriceQuery(resource, sizeGb),
+            evidenceMetrics: Number.isSafeInteger(sizeGb) && sizeGb > 0 ? [{ label: 'Tamanho do disco', value: sizeGb, unit: 'GB' }] : [],
+            priceQuery: this.buildDiskPriceQuery(resource, sizeGb, disk),
           });
         }),
       );
@@ -974,7 +985,7 @@ export class ResourceDetectorService {
       savingsBasisDetail: pricing.detail,
       confidence,
       ...(pricing.basis === 'heuristic'
-        ? { caveat: 'Preço de lista indisponível para esta SKU/região; valor aproximado por média de mercado.' }
+        ? { caveat: 'Preço de lista indisponível ou insuficiente para este recurso; valor aproximado por média de mercado.' }
         : {}),
     };
 
@@ -1123,26 +1134,52 @@ export class ResourceDetectorService {
    * Azure derives from the provisioned size, so the price of an orphaned disk can
    * only be resolved by mapping size plus family back to that tier (P10, E20, S30).
    */
-  private buildDiskPriceQuery(resource: Resource, sizeGb: number): PriceQuery | undefined {
+  private buildDiskPriceQuery(resource: Resource, sizeGb: number, disk: ResourceLike): PriceQuery | undefined {
     const region = resource.location;
-    if (!region || region === 'global' || sizeGb <= 0) {
+    if (!region || region.toLowerCase() === 'global' || !Number.isSafeInteger(sizeGb) || sizeGb <= 0) {
       return undefined;
     }
 
     const sku = resource.sku.toLowerCase();
-    const family = sku.startsWith('premium_') ? 'P' : sku.startsWith('standardssd_') ? 'E' : sku.startsWith('standard_') ? 'S' : undefined;
-    if (!family) {
+    const skuMatch = /^(premium|standardssd|standard)_(lrs|zrs)$/.exec(sku);
+    if (!skuMatch) {
       return undefined;
     }
 
-    const tier = this.resolveDiskTier(family, sizeGb);
-    if (!tier) {
+    const family = skuMatch[1] === 'premium' ? 'P' : skuMatch[1] === 'standardssd' ? 'E' : 'S';
+    const baseline = this.resolveDiskTier(family, sizeGb);
+    const configuredTier = readProperty<unknown>(disk, 'tier');
+    const bursting = readProperty<unknown>(disk, 'burstingEnabled');
+    const maxShares = readProperty<unknown>(disk, 'maxShares');
+    if (
+      !baseline ||
+      (bursting !== undefined && bursting !== false) ||
+      (maxShares !== undefined && (typeof maxShares !== 'number' || !Number.isInteger(maxShares) || maxShares !== 1))
+    ) {
       return undefined;
     }
 
-    const redundancy = sku.endsWith('_zrs') ? 'ZRS' : 'LRS';
-    // Exact name on purpose: "E20 ZRS Disk Mount" is the mount fee, not the disk.
-    return { serviceName: 'Storage', region, meterName: `${tier} ${redundancy} Disk` };
+    let tier = baseline;
+    if (configuredTier !== undefined) {
+      if (typeof configuredTier !== 'string') return undefined;
+      tier = configuredTier.toUpperCase();
+      const validTiers = ['P1', 'P2', 'P3', 'P4', 'P6', 'P10', 'P15', 'P20', 'P30', 'P40', 'P50', 'P60', 'P70', 'P80'];
+      if (family === 'P') {
+        const tierIndex = validTiers.indexOf(tier);
+        if (tierIndex < validTiers.indexOf(baseline) || (tierIndex > 10 && sizeGb <= 4096)) return undefined;
+      } else if (tier !== baseline) {
+        return undefined;
+      }
+    }
+
+    const productNamePattern = family === 'P' ? /^Premium SSD Managed Disks$/i
+      : family === 'E' ? /^Standard SSD Managed Disks$/i : /^Standard HDD Managed Disks$/i;
+    return {
+      serviceName: 'Storage',
+      region,
+      meterName: `${tier} ${skuMatch[2]!.toUpperCase()} Disk`,
+      productNamePattern,
+    };
   }
 
   /**

@@ -301,7 +301,7 @@ describe('ResourceDetectorService', () => {
       priceFetchMock.mockResolvedValue({
         ok: true,
         json: async () => ({
-          Items: [{ ...priceMetadata, retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
+          Items: [{ ...priceMetadata, productName: 'Premium SSD Managed Disks', retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
         }),
       });
 
@@ -334,6 +334,87 @@ describe('ResourceDetectorService', () => {
       expect(String(priceFetchMock.mock.calls[0]?.[0])).toContain('E30+ZRS+Disk');
     });
 
+    it('does not use a cheaper Page Blob price for a managed disk with the same meter name', async () => {
+      disksListMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk',
+        name: 'disk', location: 'eastus', sku: { name: 'Premium_LRS' }, diskState: 'Unattached', diskSizeGB: 128,
+      }]));
+      const base = { ...priceMetadata, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'eastus' };
+      priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({ Items: [
+        { ...base, productId: 'blob', productName: 'Premium Page Blob', retailPrice: 1 },
+        { ...base, productId: 'disk', productName: 'Premium SSD Managed Disks', retailPrice: 20 },
+      ] }) });
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectUnattachedDisks();
+      expect(items[0]?.estimatedMonthlySavings).toBe(20);
+      expect(items[0]?.evidence?.savingsBasisDetail).toContain('Premium SSD Managed Disks');
+    });
+
+    it.each([
+      ['StandardSSD_LRS', 'E10 LRS Disk', 'Standard SSD Managed Disks'],
+      ['Standard_LRS', 'S10 LRS Disk', 'Standard HDD Managed Disks'],
+    ])('selects the correct managed-disk product for %s', async (sku, meterName, productName) => {
+      disksListMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk',
+        name: 'disk', location: 'eastus', sku: { name: sku }, diskState: 'Unattached', diskSizeGB: 128,
+      }]));
+      priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({ Items: [{
+        ...priceMetadata, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName, productName,
+        armRegionName: 'eastus', retailPrice: 20,
+      }] }) });
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectUnattachedDisks();
+      expect(items[0]?.estimatedMonthlySavings).toBe(20);
+      expect(items[0]?.evidence?.savingsBasis).toBe('retail-price');
+    });
+
+    it('does not use a Page Blob meter when the managed-disk product is absent', async () => {
+      disksListMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk',
+        name: 'disk', location: 'eastus', sku: { name: 'Premium_LRS' }, diskState: 'Unattached', diskSizeGB: 128,
+      }]));
+      priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({ Items: [{
+        ...priceMetadata, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk',
+        productName: 'Premium Page Blob', armRegionName: 'eastus', retailPrice: 1,
+      }] }) });
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectUnattachedDisks();
+      expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
+    });
+
+    it('prices a Premium SSD using its configured performance tier', async () => {
+      disksListMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk',
+        name: 'disk', location: 'eastus', sku: { name: 'Premium_LRS' }, diskState: 'Unattached',
+        diskSizeGB: 128, tier: 'P20',
+      }]));
+      priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({ Items: [{
+        ...priceMetadata, productName: 'Premium SSD Managed Disks', currencyCode: 'USD',
+        unitOfMeasure: '1/Month', meterName: 'P20 LRS Disk', armRegionName: 'eastus', retailPrice: 40,
+      }] }) });
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectUnattachedDisks();
+      expect(items[0]?.estimatedMonthlySavings).toBe(40);
+      expect(items[0]?.evidence?.savingsBasis).toBe('retail-price');
+      expect(String(priceFetchMock.mock.calls[0]?.[0])).toContain('P20+LRS+Disk');
+    });
+
+    it.each([
+      ['unknown redundancy', { sku: { name: 'Premium_GRS' } }],
+      ['non-integer size', { diskSizeGB: 128.5 }],
+      ['non-finite size', { diskSizeGB: Infinity }],
+      ['lower performance tier', { tier: 'P4' }],
+      ['invalid performance tier', { tier: 'P999' }],
+      ['incompatible performance tier', { tier: 'P60' }],
+      ['bursting', { burstingEnabled: true }],
+      ['shared disk', { maxShares: 2 }],
+    ])('uses the heuristic for a disk with %s', async (_label, overrides) => {
+      disksListMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk',
+        name: 'disk', location: 'eastus', sku: { name: 'Premium_LRS' }, diskState: 'Unattached',
+        diskSizeGB: 128, ...overrides,
+      }]));
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectUnattachedDisks();
+      expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
+      expect(priceFetchMock).not.toHaveBeenCalled();
+    });
+
     it('falls back to the coarse estimate when no meter matches', async () => {
       disksListMock.mockReturnValue(
         iterable([
@@ -363,7 +444,7 @@ describe('ResourceDetectorService', () => {
       priceFetchMock.mockResolvedValue({
         ok: true,
         json: async () => ({
-          Items: [{ ...priceMetadata, retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
+          Items: [{ ...priceMetadata, productName: 'Premium SSD Managed Disks', retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
         }),
       });
 
@@ -377,7 +458,7 @@ describe('ResourceDetectorService', () => {
         id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk-c',
         name: 'disk-c', location: 'brazilsouth', sku: { name: 'Premium_LRS' }, diskState: 'Unattached', diskSizeGB: 128,
       }]));
-      const base = { ...priceMetadata, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' };
+      const base = { ...priceMetadata, productName: 'Premium SSD Managed Disks', currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' };
       priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({
         Items: [{ ...base, retailPrice: 10 }, { ...base, retailPrice: 1, tierMinimumUnits: 100 }],
       }) });
@@ -1032,7 +1113,7 @@ describe('ResourceDetectorService', () => {
       priceFetchMock.mockResolvedValue({
         ok: true,
         json: async () => ({
-          Items: [{ ...priceMetadata, retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
+          Items: [{ ...priceMetadata, productName: 'Premium SSD Managed Disks', retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
         }),
       });
 
@@ -1055,6 +1136,34 @@ describe('ResourceDetectorService', () => {
       const labels = items[0]?.evidence?.metrics.map((metric) => metric.label) ?? [];
       expect(labels).toContain('Discos anexados');
       expect(items[0]?.evidence?.metrics.find((metric) => metric.label === 'Armazenamento provisionado')?.value).toBe(256);
+    });
+
+    it.each([true, false])('does not report a partial disk sum as a list price (one found: %s)', async (oneFound) => {
+      vmListAllMock.mockReturnValue(iterable([stoppedVm]));
+      disksListMock.mockReturnValue(iterable(oneFound ? [osDisk] : []));
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectStoppedVMsWithBilledDisks();
+      expect(items).toHaveLength(1);
+      expect(items[0]?.estimatedMonthlySavings).toBe(60);
+      expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
+      expect(items[0]?.evidence?.metrics.find((metric) => metric.label === 'Discos disponíveis no inventário')?.value).toBe(oneFound ? 1 : 0);
+      expect(items[0]?.reason).toContain('inventário de discos incompleto');
+      expect(items[0]?.resource.billingResourceIds).toEqual([osDisk.id, dataDisk.id]);
+      expect(priceFetchMock).not.toHaveBeenCalled();
+    });
+
+    it('counts the same referenced disk only once', async () => {
+      vmListAllMock.mockReturnValue(iterable([{
+        ...stoppedVm,
+        storageProfile: { ...stoppedVm.storageProfile, dataDisks: [{ managedDisk: { id: osDisk.id.toUpperCase() } }] },
+      }]));
+      disksListMock.mockReturnValue(iterable([osDisk]));
+      priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({ Items: [{
+        ...priceMetadata, productName: 'Premium SSD Managed Disks', retailPrice: 174.93, currencyCode: 'BRL',
+        unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth',
+      }] }) });
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing('BRL')).detectStoppedVMsWithBilledDisks();
+      expect(items[0]?.estimatedMonthlySavings).toBe(174.93);
+      expect(items[0]?.resource.billingResourceIds).toEqual([osDisk.id.toUpperCase()]);
     });
 
     it('ignores a running VM', async () => {
