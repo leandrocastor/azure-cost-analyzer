@@ -1,5 +1,6 @@
 import type { CostSummary, IdleResource, Recommendation, Resource, WafCheck } from '@/models';
 import { WafScorecardService } from '@/services/waf-scorecard';
+import { mockRecommendations } from '../fixtures/mock-data';
 
 const buildResource = (overrides: Partial<Resource> = {}): Resource => ({
   id: `/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/${overrides.name ?? 'vm'}`,
@@ -44,16 +45,19 @@ describe('WafScorecardService', () => {
     recommendations: [] as Recommendation[],
     resources: [] as Resource[],
     subscriptionCount: 1,
+    detectorCoverageComplete: true,
   };
 
-  it('scores a clean tenant highly', () => {
+  it('does not score a seemingly clean tenant when controls lack evidence', () => {
     const result = service.evaluate({
       ...baseInput,
       resources: [buildResource({ tags: { owner: 'leandro', environment: 'prod' } })],
     });
 
-    expect(result.score).toBeGreaterThanOrEqual(90);
-    expect(result.grade).toBe('A');
+    expect(result.score).toBeNull();
+    expect(result.grade).toBeNull();
+    expect(result.checks.find((check) => check.id === 'rightsizing')?.status).toBe('not-applicable');
+    expect(result.checks.find((check) => check.id === 'actionability')?.status).toBe('not-applicable');
   });
 
   it('penalizes a tenant where waste is a large share of the spend', () => {
@@ -96,16 +100,66 @@ describe('WafScorecardService', () => {
     expect(check?.status).toBe('not-applicable');
   });
 
-  it('excludes non-applicable checks from the score', () => {
+  it('does not assign a grade when checks are not evaluated', () => {
     const withoutCosts = service.evaluate({
       ...baseInput,
       costs: buildCosts({ totalAmount: 0, byService: {} }),
     });
 
-    // Every check still carries its weight, but the score only divides by the
-    // applicable ones, so an unmeasurable control cannot silently lower the grade.
-    expect(withoutCosts.score).toBeGreaterThan(0);
+    expect(withoutCosts.score).toBeNull();
+    expect(withoutCosts.grade).toBeNull();
     expect(withoutCosts.checks.some((check) => check.status === 'not-applicable')).toBe(true);
+  });
+
+  it('suppresses detector-dependent checks and overall grade when collection is partial', () => {
+    const result = service.evaluate({
+      ...baseInput,
+      resources: [buildResource({ tags: { owner: 'team', environment: 'prod' } })],
+      detectorCoverageComplete: false,
+    });
+    for (const id of ['waste-ratio', 'orphaned-resources', 'ownership-tagging', 'environment-tagging', 'rightsizing', 'actionability']) {
+      expect(result.checks.find((check) => check.id === id)).toMatchObject({
+        status: 'not-applicable',
+        evidence: expect.stringContaining('incompleta'),
+      });
+    }
+    expect(result.score).toBeNull();
+    expect(result.grade).toBeNull();
+  });
+
+  it('does not assume detector coverage when it is unspecified', () => {
+    const result = service.evaluate({
+      costs: baseInput.costs,
+      idleResources: [],
+      recommendations: [],
+      resources: [],
+      subscriptionCount: 1,
+    });
+    expect(result.checks.find((check) => check.id === 'orphaned-resources')?.status).toBe('not-applicable');
+    expect(result.grade).toBeNull();
+  });
+
+  it('scores only when every control is evaluated', () => {
+    const result = service.evaluate({
+      ...baseInput,
+      costs: buildCosts({ period: '2026-01-01..2026-01-31' }),
+      resources: [buildResource({ tags: { owner: 'team', environment: 'prod' } })],
+      recommendations: mockRecommendations,
+      idleResources: [buildIdle({
+        metrics: [{ resourceId: 'x', metricName: 'CPU', value: 2, unit: 'Percent', timestamp: '2026-01-01T00:00:00Z' }],
+        evidence: {
+          observationWindowDays: 7, dataPoints: 1, metrics: [], savingsBasis: 'observed-cost',
+          savingsBasisDetail: 'Custo histórico.', confidence: 'medium',
+          billed: {
+            observedTotal: 100, currency: 'BRL', monthly: { '2026-01': 100 },
+            latestMonth: '2026-01', lastMonthWithCost: '2026-01', billingStopped: false,
+          },
+        },
+      })],
+    });
+    expect(result.checks.every((check) => check.status !== 'not-applicable')).toBe(true);
+    expect(result.score).not.toBeNull();
+    expect(result.grade).not.toBeNull();
   });
 
   it('measures owner tag coverage across the whole estate', () => {
@@ -129,6 +183,28 @@ describe('WafScorecardService', () => {
     });
 
     expect(check?.status).toBe('pass');
+  });
+
+  it('does not count empty tags as ownership or environment coverage', () => {
+    const input = {
+      ...baseInput,
+      resources: [buildResource({ tags: { owner: '   ', environment: '' } })],
+    };
+    expect(findCheck(service, 'ownership-tagging', input)).toMatchObject({
+      status: 'fail', evidence: expect.stringContaining('0%'),
+    });
+
+    expect(findCheck(service, 'environment-tagging', input)).toMatchObject({
+      status: 'fail', evidence: expect.stringContaining('0%'),
+    });
+  });
+
+  it('uses the same default owner tags as governance', () => {
+    const input = {
+      ...baseInput,
+      resources: [buildResource({ tags: { responsavel: 'plataforma' } })],
+    };
+    expect(findCheck(service, 'ownership-tagging', input)?.status).toBe('pass');
   });
 
   it('flags orphaned resources that keep being billed', () => {
@@ -166,7 +242,7 @@ describe('WafScorecardService', () => {
     expect(check?.evidence).toContain('Compute');
   });
 
-  it('assigns a lower grade as findings accumulate', () => {
+  it('retains failed controls even when the overall grade cannot be evaluated', () => {
     const poor = service.evaluate({
       ...baseInput,
       costs: buildCosts({ totalAmount: 1000, byService: { Compute: 1000 } }),
@@ -179,8 +255,10 @@ describe('WafScorecardService', () => {
       resources: [buildResource({ tags: {} })],
     });
 
-    expect(poor.score).toBeLessThan(50);
-    expect(poor.grade).toBe('D');
+    expect(poor.score).toBeNull();
+    expect(poor.grade).toBeNull();
+    expect(poor.checks.find((check) => check.id === 'orphaned-resources')?.status).toBe('fail');
+    expect(poor.checks.find((check) => check.id === 'ownership-tagging')?.status).toBe('fail');
   });
 
   it('always reports every check with its evidence', () => {

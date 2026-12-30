@@ -62,6 +62,18 @@ const buildForgottenEnv = (resourceCount: number): ForgottenEnvironmentReport =>
 });
 
 describe('FinOpsMaturityScoreService', () => {
+  it('does not score maturity when the WAF score is unavailable', () => {
+    const score = new FinOpsMaturityScoreService().build({
+      waf: { ...buildWaf(100), score: null, grade: null },
+      governance: buildGovernance(),
+      aging: buildAging(0),
+      forgottenEnvironments: buildForgottenEnv(0),
+      coverageComplete: true,
+    });
+    expect(score.score).toBeNull();
+    expect(score.dimensions[0]?.score).toBeNull();
+  });
+
   it('does not score a partially collected inventory and ledger as a complete assessment', () => {
     const score = new FinOpsMaturityScoreService().build({
       waf: buildWaf(100),

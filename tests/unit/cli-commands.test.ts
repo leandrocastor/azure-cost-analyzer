@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { validEnv, mockCostSummary, mockIdleResources, mockRecommendations } from '../fixtures/mock-data';
 import { generateStaticReport } from '@/dashboard/report';
+import type { GovernanceReport, WafScorecard } from '@/models';
 
 const spinner = {
   start: vi.fn(() => spinner),
@@ -138,7 +139,14 @@ describe('CLI command classes', () => {
   it('embeds detector coverage warnings in the exported report', async () => {
     resourceDetectorMock.getDetectionWarnings.mockReturnValue(['Detector "Storage" indisponível: cobertura parcial.']);
     await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
-    expect(readFileSync(reportOutputPath, 'utf8')).toContain('Detector \\"Storage\\" indisponível: cobertura parcial.');
+    const html = readFileSync(reportOutputPath, 'utf8');
+    expect(html).toContain('Detector \\"Storage\\" indisponível: cobertura parcial.');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { waf: WafScorecard; governance: GovernanceReport };
+    expect(data.waf.score).toBeNull();
+    expect(data.waf.grade).toBeNull();
+    expect(data.waf.checks.find((check) => check.id === 'orphaned-resources')?.status).toBe('not-applicable');
+    expect(data.governance.summary).toContain('Coleta parcial');
   });
 
   beforeEach(() => {
@@ -585,9 +593,16 @@ describe('CLI command classes', () => {
       },
     ]);
 
-    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-3', '--owner-tags', 'responsavel']);
+    resourceDetectorMock.getInventory.mockReturnValueOnce([
+      { ...mockIdleResources[0]!.resource, tags: { customteam: 'time-infra' } },
+    ]);
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-3', '--owner-tags', 'responsavel,customteam']);
 
-    expect(readFileSync(reportOutputPath, 'utf8')).toContain('"owner":"time-infra"');
+    const html = readFileSync(reportOutputPath, 'utf8');
+    expect(html).toContain('"owner":"time-infra"');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { governance: GovernanceReport };
+    expect(data.governance.coverage.find((item) => item.tagKey === 'owner')?.presentCount).toBe(1);
   });
 
   it('compares against a previously generated report', async () => {

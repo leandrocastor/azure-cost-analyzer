@@ -59,6 +59,10 @@ describe('ExecutiveSummaryService', () => {
     expect(summary.headline).toMatch(/nenhum desperdício relevante/i);
     expect(summary.headline).toContain('não comprova');
     expect(summary.headline).not.toContain('O ambiente está aderente');
+    expect(summary.highlights.find((item) => item.label.includes('Tag de responsável'))).toMatchObject({
+      value: 'Não avaliada',
+      tone: 'neutral',
+    });
   });
 
   it('does not certify efficiency when data collection is partial', async () => {

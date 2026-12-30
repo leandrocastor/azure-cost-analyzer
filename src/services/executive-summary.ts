@@ -104,7 +104,7 @@ export class ExecutiveSummaryService {
     if (topOwner && ownership.totalMonthlyWaste > 0) {
       const coverageNote =
         ownership.tagCoverage < 0.5
-          ? ` Apenas ${percent(ownership.tagCoverage)} dos recursos possuem tag de responsável, o que limita a cobrança interna — padronizar a tag de owner é um pré-requisito de governança.`
+          ? ` Apenas ${percent(ownership.tagCoverage)} dos recursos com achados de ociosidade possuem tag de responsável; isso não representa o inventário completo.`
           : '';
       paragraphs.push(
         `O maior volume de desperdício está atribuído a "${topOwner.owner}", com ${money(topOwner.monthlyWaste, currency)} por mês ` +
@@ -162,6 +162,7 @@ export class ExecutiveSummaryService {
   }): ExecutiveSummary['highlights'] {
     const { costs, ownership, diff, annualSavings, subscriptionCount } = input;
     const currency = costs.currency;
+    const hasOwnershipSample = ownership.taggedResourceCount + ownership.untaggedResourceCount > 0;
 
     const highlights: ExecutiveSummary['highlights'] = [
       {
@@ -175,9 +176,9 @@ export class ExecutiveSummaryService {
         tone: 'neutral',
       },
       {
-        label: 'Cobertura de tag de responsável',
-        value: percent(ownership.tagCoverage),
-        tone: ownership.tagCoverage >= 0.8 ? 'positive' : ownership.tagCoverage >= 0.5 ? 'neutral' : 'negative',
+        label: 'Tag de responsável nos achados de ociosidade',
+        value: hasOwnershipSample ? percent(ownership.tagCoverage) : 'Não avaliada',
+        tone: !hasOwnershipSample ? 'neutral' : ownership.tagCoverage >= 0.8 ? 'positive' : ownership.tagCoverage >= 0.5 ? 'neutral' : 'negative',
       },
       {
         label: 'Escopo analisado',

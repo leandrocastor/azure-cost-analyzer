@@ -47,7 +47,7 @@ describe('GovernanceReportService', () => {
   it('ranks resource groups by share of resources missing any governance tag', () => {
     const resources = [
       buildResource({ resourceGroup: 'rg-bad', tags: {} }),
-      buildResource({ id: 'r2', name: 'vm-2', resourceGroup: 'rg-bad', tags: {} }),
+      buildResource({ id: '/subscriptions/sub/resourceGroups/rg-bad/providers/Microsoft.Compute/virtualMachines/vm-2', name: 'vm-2', resourceGroup: 'rg-bad', tags: {} }),
       buildResource({ id: 'r3', name: 'vm-3', resourceGroup: 'rg-good', tags: { owner: 'a', environment: 'prod', costCenter: 'cc' } }),
     ];
 
@@ -56,6 +56,32 @@ describe('GovernanceReportService', () => {
     expect(report.worstResourceGroups[0]?.resourceGroup).toBe('rg-bad');
     expect(report.worstResourceGroups[0]?.missingAnyTagPercent).toBe(1);
     expect(report.worstResourceGroups.some((entry) => entry.resourceGroup === 'rg-good')).toBe(false);
+  });
+
+  it('does not combine identically named resource groups across subscriptions', () => {
+    const report = new GovernanceReportService().buildReport([
+      buildResource({ id: '/subscriptions/sub-a/resourceGroups/shared/providers/Microsoft.Compute/virtualMachines/one', resourceGroup: 'shared', tags: {} }),
+      buildResource({ id: '/subscriptions/sub-b/resourceGroups/shared/providers/Microsoft.Compute/virtualMachines/two', resourceGroup: 'shared', tags: { owner: 'team' } }),
+      buildResource({ id: '/subscriptions/SUB-A/resourceGroups/shared/providers/Microsoft.Compute/virtualMachines/three', resourceGroup: 'SHARED', tags: {} }),
+    ]);
+    expect(report.worstResourceGroups).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subscriptionId: 'sub-a', resourceCount: 2 }),
+      expect.objectContaining({ subscriptionId: 'sub-b', resourceCount: 1 }),
+    ]));
+    expect(report.worstResourceGroups).toHaveLength(2);
+    expect(report.summary).toContain('não a todo o ambiente');
+    expect(report.summary).toContain('Coleta parcial');
+  });
+
+  it('uses custom owner tags and flags empty values as missing', () => {
+    const report = new GovernanceReportService(['squad']).buildReport([
+      buildResource({ tags: { squad: 'platform' } }),
+      buildResource({ id: 'unknown', tags: { squad: '  ' } }),
+    ], { detectorCoverageComplete: true });
+    expect(report.coverage.find((item) => item.tagKey === 'owner')).toMatchObject({
+      presentCount: 1, missingCount: 1,
+    });
+    expect(report.summary).not.toContain('Coleta parcial');
   });
 
   it('returns an empty report when there are no resources to inspect', () => {

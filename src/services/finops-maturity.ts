@@ -60,14 +60,15 @@ export class FinOpsMaturityScoreService {
       ? clampScore((1 - riskyResourceCount / governance.resourcesInspected) * 100)
       : null;
 
+    const wafScore = input.coverageComplete && waf.score !== null ? waf.score : null;
     const dimensions: MaturityDimension[] = [
       {
         name: 'Otimização de custos (WAF Cost Optimization)',
-        score: input.coverageComplete ? Number(waf.score.toFixed(1)) : null,
+        score: wafScore === null ? null : Number(wafScore.toFixed(1)),
         weight: WEIGHTS.wafOptimization,
-        evidence: input.coverageComplete
-          ? `Nota ${waf.score.toFixed(0)}/100 no scorecard WAF (grau ${waf.grade}).`
-          : 'Cobertura parcial ou mês completo indisponível; não há dados suficientes para avaliar esta dimensão.',
+        evidence: wafScore !== null
+          ? `Nota ${wafScore.toFixed(0)}/100 no scorecard WAF (grau ${waf.grade}).`
+          : 'Cobertura parcial, controles WAF não avaliados ou mês completo indisponível; não há dados suficientes para avaliar esta dimensão.',
       },
       {
         name: 'Cobertura de tag de responsável (owner)',
@@ -75,7 +76,7 @@ export class FinOpsMaturityScoreService {
         weight: WEIGHTS.ownerTagging,
         evidence: ownerScore !== null && ownerCoverage
           ? `${(ownerCoverage.missingPercent * 100).toFixed(0)}% dos recursos inspecionados não têm tag de responsável.`
-          : 'Nenhum recurso inspecionado para avaliar a tag de responsável.',
+          : 'Inventário ausente ou cobertura parcial para avaliar a tag de responsável.',
       },
       {
         name: 'Cobertura de tags de ambiente e centro de custo',
@@ -84,7 +85,7 @@ export class FinOpsMaturityScoreService {
         evidence:
           envCostCenterScore !== null && environmentCoverage && costCenterCoverage
             ? `${(environmentCoverage.missingPercent * 100).toFixed(0)}% sem tag de ambiente e ${(costCenterCoverage.missingPercent * 100).toFixed(0)}% sem tag de centro de custo.`
-            : 'Nenhum recurso inspecionado para avaliar ambiente/centro de custo.',
+            : 'Inventário ausente ou cobertura parcial para avaliar ambiente/centro de custo.',
       },
       {
         name: 'Controle de recursos envelhecidos e ambientes esquecidos',

@@ -1,30 +1,26 @@
 /**
- * Scores the tenant against the Cost Optimization pillar of the Azure
- * Well-Architected Framework.
- *
- * The official WAF review is a manual questionnaire: someone answers from memory
- * and the result is only as good as their recollection. Every check here is instead
- * answered from data already collected in the run, so the verdict carries the
- * evidence that produced it and can be re-run and compared over time.
+ * Heuristic controls inspired by the Azure Well-Architected Framework Cost
+ * Optimization pillar. This is not an official WAF assessment.
  *
  * @see https://learn.microsoft.com/azure/well-architected/cost-optimization/checklist
  */
 
 import type { CostSummary, IdleResource, Recommendation, Resource, WafCheck, WafScorecard } from '@/models';
 import { WafScorecardSchema } from '@/models';
+import { DEFAULT_OWNER_TAG_KEYS } from '@/services/ownership';
+import { DEFAULT_ENVIRONMENT_TAG_KEYS } from '@/services/environment-detector';
 
 export type WafInput = {
   costs: CostSummary;
   idleResources: IdleResource[];
   recommendations: Recommendation[];
-  /** Every resource discovered, used for governance checks such as tagging. */
+  /** Resources observed by the supported detectors, not a complete inventory. */
   resources: Resource[];
   /** Tag keys that identify an accountable owner, e.g. owner, cost-center. */
   ownerTagKeys?: string[] | undefined;
   subscriptionCount: number;
+  detectorCoverageComplete?: boolean;
 };
-
-const DEFAULT_OWNER_TAG_KEYS = ['owner', 'dono', 'responsavel', 'responsável', 'cost-center', 'costcenter', 'centro-de-custo'];
 
 /** Percentage of total spend above which waste is considered material. */
 const WASTE_TOLERANCE_PERCENT = 5;
@@ -50,13 +46,17 @@ const money = (value: number, currency: string): string => {
 };
 
 const percent = (part: number, total: number): number => (total <= 0 ? 0 : (part / total) * 100);
+const hasTag = (resource: Resource, keys: string[]): boolean =>
+  Object.entries(resource.tags ?? {}).some(([key, value]) =>
+    keys.includes(key.trim().toLowerCase()) && Boolean(value.trim()),
+  );
 
 /**
  * Evaluates the Cost Optimization pillar and produces a comparable score.
  */
 export class WafScorecardService {
   public evaluate(input: WafInput): WafScorecard {
-    const checks: WafCheck[] = [
+    let checks: WafCheck[] = [
       this.checkWasteRatio(input),
       this.checkOrphanedResources(input),
       this.checkOwnershipTagging(input),
@@ -67,14 +67,36 @@ export class WafScorecardService {
       this.checkActionability(input),
     ];
 
+    if (input.detectorCoverageComplete !== true) {
+      const affected = new Set([
+        'waste-ratio',
+        'orphaned-resources',
+        'ownership-tagging',
+        'environment-tagging',
+        'rightsizing',
+        'actionability',
+      ]);
+      checks = checks.map((check) => affected.has(check.id)
+        ? {
+            ...check,
+            status: 'not-applicable' as const,
+            score: 0,
+            evidence: `Cobertura dos detectores incompleta ou desconhecida; controle não avaliado. Observação parcial: ${check.evidence}`,
+            recommendation: 'Restaure a coleta dos detectores e revise o escopo antes de avaliar o controle.',
+          }
+        : check);
+    }
+
     const applicable = checks.filter((check) => check.status !== 'not-applicable');
     const earned = applicable.reduce((sum, check) => sum + check.score, 0);
     const possible = applicable.reduce((sum, check) => sum + check.weight, 0);
-    const score = possible <= 0 ? 0 : round(percent(earned, possible));
+    const score = possible > 0 && applicable.length === checks.length
+      ? round(percent(earned, possible))
+      : null;
 
     return WafScorecardSchema.parse({
       score,
-      grade: this.toGrade(score),
+      grade: score === null ? null : this.toGrade(score),
       summary: this.buildSummary(score, checks),
       checks,
       evaluatedAt: new Date().toISOString(),
@@ -97,18 +119,21 @@ export class WafScorecardService {
     return 'E';
   }
 
-  private buildSummary(score: number, checks: WafCheck[]): string {
+  private buildSummary(score: number | null, checks: WafCheck[]): string {
     const failed = checks.filter((check) => check.status === 'fail').length;
     const partial = checks.filter((check) => check.status === 'partial').length;
     const passed = checks.filter((check) => check.status === 'pass').length;
     const unavailable = checks.filter((check) => check.status === 'not-applicable').length;
     const limitation = ` ${unavailable} controle(s) não avaliados; o inventário cobre somente os tipos inspecionados.`;
 
+    if (score === null) {
+      return `Nota não avaliada: faltam evidências para ${unavailable} controle(s). Os controles disponíveis não representam uma avaliação completa.${limitation}`;
+    }
     if (failed === 0 && partial === 0) {
-      return `Pilar Cost Optimization com ${score.toFixed(0)} de 100. Todos os ${passed} controles avaliados estão em conformidade.${limitation}`;
+      return `Indicador heurístico Cost Optimization: ${score.toFixed(0)} de 100. Todos os ${passed} controles atenderam aos critérios usados nesta análise.${limitation}`;
     }
 
-    return `Pilar Cost Optimization com ${score.toFixed(0)} de 100: ${passed} controles em conformidade, ${partial} parciais e ${failed} não atendidos.${limitation}`;
+    return `Indicador heurístico Cost Optimization: ${score.toFixed(0)} de 100, com ${passed} controles atendidos, ${partial} parciais e ${failed} não atendidos segundo os critérios desta análise.${limitation}`;
   }
 
   /** CO:05 — spend must be continuously optimized, so idle waste stays marginal. */
@@ -138,7 +163,7 @@ export class WafScorecardService {
       item.evidence.billed.latestMonth === month,
     );
 
-    if (total <= 0 || !sameClosedMonth || !distinctBillingIds || !comparableEstimates) {
+    if (input.idleResources.length === 0 || total <= 0 || !sameClosedMonth || !distinctBillingIds || !comparableEstimates) {
       return this.buildCheck({
         id: 'waste-ratio',
         code: 'CO:05',
@@ -185,13 +210,13 @@ export class WafScorecardService {
       status,
       evidence:
         orphans.length === 0
-          ? 'Nenhum disco, Public IP ou Load Balancer órfão foi encontrado.'
-          : `${orphans.length} recurso(s) órfão(s) continuam provisionados e cobrados sem uso.`,
+          ? 'Nenhum possível disco, Public IP ou Load Balancer órfão foi observado nos detectores consultados.'
+          : `${orphans.length} recurso(s) foram identificados como possíveis órfãos; confirme dependências e cobrança antes de agir.`,
       impact: 'medium',
       recommendation:
         orphans.length === 0
-          ? 'Mantenha a limpeza automática de recursos desassociados.'
-          : 'Remova os recursos órfãos: eles não têm dependências e a exclusão é de baixo risco.',
+          ? 'Revise periodicamente os possíveis recursos desassociados antes de qualquer remoção.'
+          : 'Valide uso, dependências, cobrança e aprovação antes de qualquer remediação.',
       score: status === 'pass' ? weight : status === 'partial' ? weight / 2 : 0,
       weight,
     });
@@ -199,7 +224,7 @@ export class WafScorecardService {
 
   /** CO:02 — spend must be attributable to an accountable owner. */
   private checkOwnershipTagging(input: WafInput): WafCheck {
-    const keys = (input.ownerTagKeys ?? DEFAULT_OWNER_TAG_KEYS).map((key) => key.toLowerCase());
+    const keys = (input.ownerTagKeys ?? DEFAULT_OWNER_TAG_KEYS).map((key) => key.trim().toLowerCase());
     const weight = 15;
 
     if (input.resources.length === 0) {
@@ -216,9 +241,7 @@ export class WafScorecardService {
       });
     }
 
-    const tagged = input.resources.filter((resource) =>
-      Object.keys(resource.tags ?? {}).some((tag) => keys.includes(tag.toLowerCase())),
-    );
+    const tagged = input.resources.filter((resource) => hasTag(resource, keys));
     const coverage = percent(tagged.length, input.resources.length);
     const status = coverage >= 90 ? 'pass' : coverage >= 50 ? 'partial' : 'fail';
 
@@ -227,7 +250,7 @@ export class WafScorecardService {
       code: 'CO:02',
       title: 'Gasto atribuível a um responsável',
       status,
-      evidence: `${num(coverage, 0)}% dos recursos possuem tag de responsável (${tagged.length} de ${input.resources.length}).`,
+      evidence: `${num(coverage, 0)}% dos recursos observados pelos detectores possuem tag de responsável não vazia (${tagged.length} de ${input.resources.length}); não representa todo o ambiente.`,
       impact: 'high',
       recommendation:
         status === 'pass'
@@ -241,7 +264,7 @@ export class WafScorecardService {
   /** CO:04 — environments must be distinguishable so non-production can be optimized. */
   private checkEnvironmentTagging(input: WafInput): WafCheck {
     const weight = 10;
-    const envKeys = ['environment', 'env', 'ambiente'];
+    const envKeys = DEFAULT_ENVIRONMENT_TAG_KEYS.map((key) => key.trim().toLowerCase());
 
     if (input.resources.length === 0) {
       return this.buildCheck({
@@ -257,9 +280,7 @@ export class WafScorecardService {
       });
     }
 
-    const tagged = input.resources.filter((resource) =>
-      Object.keys(resource.tags ?? {}).some((tag) => envKeys.includes(tag.toLowerCase())),
-    );
+    const tagged = input.resources.filter((resource) => hasTag(resource, envKeys));
     const coverage = percent(tagged.length, input.resources.length);
     const status = coverage >= 80 ? 'pass' : coverage >= 40 ? 'partial' : 'fail';
 
@@ -268,7 +289,7 @@ export class WafScorecardService {
       code: 'CO:04',
       title: 'Ambientes identificados por tag',
       status,
-      evidence: `${num(coverage, 0)}% dos recursos identificam o ambiente por tag (${tagged.length} de ${input.resources.length}).`,
+      evidence: `${num(coverage, 0)}% dos recursos observados pelos detectores identificam o ambiente por tag não vazia (${tagged.length} de ${input.resources.length}); não representa todo o ambiente.`,
       impact: 'medium',
       recommendation:
         status === 'pass'
@@ -283,23 +304,28 @@ export class WafScorecardService {
   private checkRightsizing(input: WafInput): WafCheck {
     const weight = 15;
     const underused = input.idleResources.filter((item) => item.metrics.length > 0);
-    const status = underused.length === 0 ? 'pass' : underused.length <= 3 ? 'partial' : 'fail';
+    if (underused.length === 0) {
+      return this.buildCheck({
+        id: 'rightsizing', code: 'CO:06', title: 'Capacidade dimensionada pela demanda',
+        status: 'not-applicable',
+        evidence: 'Nenhum candidato com telemetria foi encontrado; isso não comprova cobertura de métricas ou dimensionamento adequado.',
+        impact: 'high',
+        recommendation: 'Verifique cobertura e suficiência das métricas antes de avaliar o dimensionamento.',
+        score: 0, weight,
+      });
+    }
+    const status = underused.length <= 3 ? 'partial' : 'fail';
 
     return this.buildCheck({
       id: 'rightsizing',
       code: 'CO:06',
       title: 'Capacidade dimensionada pela demanda',
       status,
-      evidence:
-        underused.length === 0
-          ? 'Nenhum recurso com telemetria apresentou subutilização sustentada.'
-          : `${underused.length} recurso(s) apresentam utilização muito abaixo da capacidade provisionada.`,
+      evidence: `${underused.length} recurso(s) são candidatos com telemetria de baixa atividade; isso não comprova excesso de capacidade.`,
       impact: 'high',
       recommendation:
-        underused.length === 0
-          ? 'Mantenha o acompanhamento contínuo de utilização.'
-          : 'Redimensione ou desligue os recursos subutilizados; a telemetria já comprova a folga de capacidade.',
-      score: status === 'pass' ? weight : status === 'partial' ? weight / 2 : 0,
+        'Valide a telemetria, dependências, capacidade necessária e impacto antes de redimensionar ou desligar.',
+      score: status === 'partial' ? weight / 2 : 0,
       weight,
     });
   }
@@ -308,22 +334,28 @@ export class WafScorecardService {
   private checkCostVisibility(input: WafInput): WafCheck {
     const weight = 10;
     const hasCosts = input.costs.totalAmount > 0;
+    if (!hasCosts) {
+      return this.buildCheck({
+        id: 'cost-visibility', code: 'CO:01', title: 'Visibilidade de custo por serviço',
+        status: 'not-applicable',
+        evidence: 'Total zero ou indisponível não permite avaliar a visibilidade de custo por serviço.',
+        impact: 'high',
+        recommendation: 'Confirme o período e a disponibilidade dos dados de custo.',
+        score: 0, weight,
+      });
+    }
     const hasBreakdown = Object.keys(input.costs.byService).length > 1;
-    const status = hasCosts && hasBreakdown ? 'pass' : hasCosts ? 'partial' : 'fail';
+    const status = hasBreakdown ? 'pass' : 'partial';
 
     return this.buildCheck({
       id: 'cost-visibility',
       code: 'CO:01',
       title: 'Visibilidade de custo por serviço',
       status,
-      evidence: hasCosts
-        ? `Custos disponíveis e detalhados em ${Object.keys(input.costs.byService).length} serviço(s).`
-        : 'Não foi possível obter custos para as assinaturas analisadas.',
+      evidence: `Custos disponíveis e detalhados em ${Object.keys(input.costs.byService).length} serviço(s).`,
       impact: 'high',
-      recommendation: hasCosts
-        ? 'Mantenha a exportação periódica do relatório para acompanhar a evolução.'
-        : 'Conceda o papel Cost Management Reader: sem visibilidade de custo não há como priorizar otimizações.',
-      score: status === 'pass' ? weight : status === 'partial' ? weight / 2 : 0,
+      recommendation: 'Mantenha a exportação periódica do relatório para acompanhar a evolução.',
+      score: status === 'pass' ? weight : weight / 2,
       weight,
     });
   }
@@ -370,25 +402,28 @@ export class WafScorecardService {
   /** CO:05 — findings must translate into actionable, prioritized work. */
   private checkActionability(input: WafInput): WafCheck {
     const weight = 10;
+    if (input.recommendations.length === 0) {
+      return this.buildCheck({
+        id: 'actionability', code: 'CO:05', title: 'Otimizações priorizadas e acionáveis',
+        status: 'not-applicable',
+        evidence: 'Nenhuma recomendação observada; isso não comprova que todas as oportunidades foram identificadas.',
+        impact: 'medium',
+        recommendation: 'Revise a cobertura e a fila de gasto antes de concluir que não há oportunidades.',
+        score: 0, weight,
+      });
+    }
     const lowRisk = input.recommendations.filter((item) => item.risk === 'low');
-    const status =
-      input.recommendations.length === 0 ? 'pass' : lowRisk.length > 0 ? 'partial' : 'fail';
+    const status = lowRisk.length > 0 ? 'partial' : 'fail';
 
     return this.buildCheck({
       id: 'actionability',
       code: 'CO:05',
       title: 'Otimizações priorizadas e acionáveis',
       status,
-      evidence:
-        input.recommendations.length === 0
-          ? 'Nenhuma recomendação pendente no período analisado.'
-          : `${input.recommendations.length} recomendação(ões) pendentes, das quais ${lowRisk.length} são de baixo risco.`,
+      evidence: `${input.recommendations.length} recomendação(ões) pendentes, das quais ${lowRisk.length} são classificadas como de baixo risco.`,
       impact: 'medium',
-      recommendation:
-        input.recommendations.length === 0
-          ? 'Mantenha a análise periódica para detectar novas oportunidades.'
-          : 'Comece pelas recomendações de baixo risco: elas entregam economia imediata sem impacto operacional.',
-      score: status === 'pass' ? weight : status === 'partial' ? weight / 2 : 0,
+      recommendation: 'Priorize a validação de dependências, impacto e cobrança antes de aprovar uma ação.',
+      score: status === 'partial' ? weight / 2 : 0,
       weight,
     });
   }

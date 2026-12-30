@@ -8,6 +8,9 @@ import { OwnershipReportSchema } from '@/models';
 export const DEFAULT_OWNER_TAG_KEYS = [
   'owner',
   'Owner',
+  'dono',
+  'responsavel',
+  'responsável',
   'ownedby',
   'ownedBy',
   'team',
@@ -16,7 +19,9 @@ export const DEFAULT_OWNER_TAG_KEYS = [
   'costcenter',
   'costCenter',
   'CostCenter',
+  'cost-center',
   'centrodecusto',
+  'centro-de-custo',
   'department',
   'businessunit',
 ];
