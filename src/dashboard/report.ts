@@ -2,6 +2,7 @@ import type {
   AgingReport,
   BusinessOutcomeLedger,
   CashCapturePlan,
+  ComparisonScope,
   CostAnomaly,
   CostDiff,
   CostSummary,
@@ -29,6 +30,7 @@ export type StaticReportData = {
   generatedAt: string;
   subscriptionId: string;
   costs: CostSummary;
+  comparisonScope?: ComparisonScope;
   idleResources: IdleResource[];
   recommendations: Recommendation[];
   warnings?: string[];
@@ -1146,6 +1148,7 @@ export const generateStaticReport = (data: StaticReportData): string => {
     subscriptionId: data.subscriptionId,
     summary,
     costs: data.costs,
+    comparisonScope: data.comparisonScope ?? null,
     spendWorklist: buildSpendWorklist(data.costs, data.resourceLedgers, data.inventory),
     idleResources: data.idleResources,
     recommendations: data.recommendations,
@@ -1662,7 +1665,7 @@ export const generateStaticReport = (data: StaticReportData): string => {
       <section id="diff-section" hidden>
         <h2>Comparativo com a Execução Anterior</h2>
         <div class="card">
-          <p class="section-hint">Mostra o que mudou desde o último relatório e qual service ou resource group causou a variação.</p>
+          <p class="section-hint">Diferenças entre as janelas consultadas por service e resource group. Elas podem se sobrepor, ter durações distintas e incluir mês aberto; não comprovam tendência mensal nem causalidade.</p>
           <div id="diff-container"></div>
         </div>
       </section>

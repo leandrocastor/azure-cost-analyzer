@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
-import type { CostDelta, CostDiff, CostSummary, IdleResource } from '@/models';
-import { CostDiffSchema } from '@/models';
+import type { ComparisonScope, CostDelta, CostDiff, CostSummary, IdleResource } from '@/models';
+import { ComparisonScopeSchema, CostDiffSchema, CostSummarySchema, IdleResourceSchema } from '@/models';
 import { ValidationError } from '@/utils/errors';
 
 /**
@@ -12,6 +12,7 @@ export type ReportSnapshot = {
   subscriptionId: string;
   costs: CostSummary;
   idleResources: IdleResource[];
+  comparisonScope?: ComparisonScope;
 };
 
 const EMBEDDED_DATA_PATTERN =
@@ -21,8 +22,7 @@ const MAX_BUCKET_ROWS = 12;
 
 /**
  * Compares the current run against a previously generated report, answering the
- * question native Azure Cost Management does not: "what changed since last time,
- * and which service or resource group caused it?".
+ * shows differences between queried windows by service and resource group.
  */
 export class CostDiffService {
   /**
@@ -57,14 +57,15 @@ export class CostDiffService {
    * Produces the delta between a previous snapshot and the current run.
    */
   public compare(previous: ReportSnapshot, current: ReportSnapshot): CostDiff {
+    this.assertComparable(previous, current);
     const totalDelta = current.costs.totalAmount - previous.costs.totalAmount;
 
-    const previousIdleIds = new Set(previous.idleResources.map((idle) => idle.resource.id));
-    const currentIdleIds = new Set(current.idleResources.map((idle) => idle.resource.id));
+    const previousIdleIds = new Set(previous.idleResources.map((idle) => idle.resource.id.toLowerCase()));
+    const currentIdleIds = new Set(current.idleResources.map((idle) => idle.resource.id.toLowerCase()));
 
     const nameById = new Map<string, string>();
     for (const idle of [...previous.idleResources, ...current.idleResources]) {
-      nameById.set(idle.resource.id, idle.resource.name);
+      nameById.set(idle.resource.id.toLowerCase(), idle.resource.name);
     }
 
     return CostDiffSchema.parse({
@@ -87,6 +88,37 @@ export class CostDiffService {
         .filter((id) => !currentIdleIds.has(id))
         .map((id) => nameById.get(id) ?? id),
     });
+  }
+
+  private assertComparable(previous: ReportSnapshot, current: ReportSnapshot): void {
+    const previousScope = ComparisonScopeSchema.safeParse(previous.comparisonScope);
+    const currentScope = ComparisonScopeSchema.safeParse(current.comparisonScope);
+    if (!previousScope.success || !currentScope.success) {
+      throw new ValidationError('Escopo comparável indisponível: relatórios anteriores sem metadados de assinaturas e cobertura não podem ser comparados.');
+    }
+    if (
+      !previousScope.data.costQueriesComplete || !currentScope.data.costQueriesComplete ||
+      !previousScope.data.detectorCoverageComplete || !currentScope.data.detectorCoverageComplete
+    ) {
+      throw new ValidationError('A comparação exige consultas de custo e detecção completas em ambos os relatórios.');
+    }
+    const normalize = (scope: ComparisonScope): string[] => {
+      const ids = scope.subscriptionIds.map((id) => id.toLowerCase());
+      if (new Set(ids).size !== ids.length) {
+        throw new ValidationError('O escopo contém assinaturas duplicadas; a comparação não é confiável.');
+      }
+      return ids.sort();
+    };
+    if (JSON.stringify(normalize(previousScope.data)) !== JSON.stringify(normalize(currentScope.data))) {
+      throw new ValidationError('As assinaturas selecionadas diferem entre os relatórios.');
+    }
+    if (
+      !CostSummarySchema.safeParse(previous.costs).success ||
+      !CostSummarySchema.safeParse(current.costs).success ||
+      previous.costs.currency.toUpperCase() !== current.costs.currency.toUpperCase()
+    ) {
+      throw new ValidationError('Dados de custo inválidos ou moedas diferentes; valores não podem ser comparados.');
+    }
   }
 
   /**
@@ -117,10 +149,10 @@ export class CostDiffService {
   }
 
   /**
-   * Returns the relative change, or null when there is no baseline to divide by.
+   * Relative change is not reported for nonpositive baselines or negative results.
    */
   private percentChange(previous: number, current: number): number | null {
-    if (previous === 0) {
+    if (previous <= 0 || current < 0) {
       return null;
     }
     return Number((((current - previous) / previous) * 100).toFixed(2));
@@ -132,17 +164,31 @@ export class CostDiffService {
     }
 
     const candidate = parsed as Partial<ReportSnapshot>;
-    if (!candidate.costs || typeof candidate.costs.totalAmount !== 'number') {
+    const costs = CostSummarySchema.safeParse(candidate.costs);
+    if (
+      !costs.success || !Array.isArray(candidate.idleResources) ||
+      typeof candidate.generatedAt !== 'string' || Number.isNaN(Date.parse(candidate.generatedAt))
+    ) {
       throw new ValidationError(
         `O relatório anterior "${filePath}" não contém dados de custo comparáveis.`,
       );
     }
+    const idleResources: IdleResource[] = [];
+    for (const item of candidate.idleResources) {
+      const parsedItem = IdleResourceSchema.safeParse(item);
+      if (!parsedItem.success) {
+        throw new ValidationError(`O relatório anterior "${filePath}" contém achados inválidos.`);
+      }
+      idleResources.push(parsedItem.data);
+    }
+    const scope = ComparisonScopeSchema.safeParse(candidate.comparisonScope);
 
     return {
-      generatedAt: candidate.generatedAt ?? 'desconhecido',
-      subscriptionId: candidate.subscriptionId ?? 'desconhecido',
-      costs: candidate.costs,
-      idleResources: Array.isArray(candidate.idleResources) ? candidate.idleResources : [],
+      generatedAt: candidate.generatedAt,
+      subscriptionId: typeof candidate.subscriptionId === 'string' ? candidate.subscriptionId : 'desconhecido',
+      costs: costs.data,
+      idleResources,
+      ...(scope.success ? { comparisonScope: scope.data } : {}),
     };
   }
 }

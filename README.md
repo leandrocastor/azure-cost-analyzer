@@ -282,6 +282,8 @@ cost-analyzer export --period 3 --output ./relatorio-setembro.html --compare ./r
 
 O relatório exibe a variação total, os maiores movimentos por service e resource group e os achados que surgiram ou deixaram de ser observados. A ausência de um achado não comprova sua resolução.
 
+Para comparar, ambos os relatórios precisam registrar as mesmas assinaturas selecionadas, moeda igual e consultas de custo e detecção completas. Relatórios antigos sem esses metadados não são comparados; gere um novo relatório-base. Essa cobertura se refere às assinaturas selecionadas, não a todo o tenant. As janelas podem se sobrepor, ter durações distintas e incluir mês aberto: a diferença entre totais não é necessariamente uma tendência mensal nem uma relação causal. Percentuais não são calculados para base não positiva ou custo posterior negativo.
+
 O **FinOps Value Ledger** compara custos entre meses fechados e integralmente consultados para achados não observados novamente. Exige linha de custo não negativo para cada unidade de cobrança nos dois períodos; ausência de linha não comprova custo zero. Relatórios antigos sem a nova evidência por unidade ficam não mensurados, mesmo com cobertura mensal. Uma redução observada não comprova resolução nem causalidade. O relatório espera sete dias após o fechamento do mês; mantenha `--period 3` para cobrir esses meses. Essa verificação consulta o Cost Management por recurso apenas para assinaturas com achados anteriores que já tenham evidência de custo e pode consumir QPU adicional.
 
 #### Desperdício por responsável

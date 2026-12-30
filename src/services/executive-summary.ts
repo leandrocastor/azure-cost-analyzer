@@ -137,7 +137,7 @@ export class ExecutiveSummaryService {
 
     const driver = diff.byService[0];
     const driverNote = driver
-      ? ` O principal responsável pela variação foi ${driver.key}, com ${driver.delta > 0 ? '+' : ''}${money(driver.delta, diff.currency)}.`
+      ? ` A maior diferença por serviço foi ${driver.key}, com ${driver.delta > 0 ? '+' : ''}${money(driver.delta, diff.currency)}.`
       : '';
 
     const idleNote =
@@ -148,8 +148,8 @@ export class ExecutiveSummaryService {
           : '';
 
     return (
-      `Comparado ao relatório de ${new Date(diff.previousGeneratedAt).toLocaleDateString('pt-BR')}, houve ${direction} de ` +
-      `${money(Math.abs(diff.totalDelta), diff.currency)}${variation}.${driverNote}${idleNote}`
+      `Entre as janelas consultadas no relatório de ${new Date(diff.previousGeneratedAt).toLocaleDateString('pt-BR')} e no atual, houve ${direction} de ` +
+      `${money(Math.abs(diff.totalDelta), diff.currency)}${variation}; as janelas podem se sobrepor e incluir mês aberto.${driverNote}${idleNote}`
     );
   }
 

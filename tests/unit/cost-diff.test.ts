@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -14,6 +14,9 @@ const snapshot = (overrides: Partial<ReportSnapshot> = {}): ReportSnapshot => ({
   subscriptionId: 'sub-id',
   costs: mockCostSummary,
   idleResources: mockIdleResources,
+  comparisonScope: {
+    subscriptionIds: ['sub-id'], costQueriesComplete: true, detectorCoverageComplete: true,
+  },
   ...overrides,
 });
 
@@ -39,6 +42,43 @@ describe('CostDiffService', () => {
     );
 
     expect(diff.totalPercentChange).toBeNull();
+  });
+
+  it('does not present misleading percentages across negative costs', () => {
+    const diff = service.compare(
+      snapshot({ costs: { ...mockCostSummary, totalAmount: -100, byService: { Compute: -10 } } }),
+      snapshot({ costs: { ...mockCostSummary, totalAmount: -50, byService: { Compute: 5 } } }),
+    );
+    expect(diff.totalDelta).toBe(50);
+    expect(diff.totalPercentChange).toBeNull();
+    expect(diff.byService.find((item) => item.key === 'Compute')?.percentChange).toBeNull();
+  });
+
+  it('requires matching currencies and complete evidence for the same selected subscriptions', () => {
+    const full = { subscriptionIds: ['sub-a', 'sub-b'], costQueriesComplete: true, detectorCoverageComplete: true };
+    const before = snapshot({ comparisonScope: full, subscriptionId: '2 subscriptions: same label' });
+    expect(() => service.compare(before, snapshot({
+      comparisonScope: { ...full, subscriptionIds: ['SUB-B', 'SUB-A'] },
+    }))).not.toThrow();
+    expect(() => service.compare(before, snapshot({
+      subscriptionId: before.subscriptionId,
+      comparisonScope: { ...full, subscriptionIds: ['sub-a', 'sub-c'] },
+    }))).toThrow('assinaturas selecionadas diferem');
+    expect(() => service.compare(before, snapshot({
+      comparisonScope: { ...full, costQueriesComplete: false },
+    }))).toThrow('consultas de custo e detecção completas');
+    expect(() => service.compare(before, snapshot({
+      comparisonScope: { ...full, detectorCoverageComplete: false },
+    }))).toThrow('consultas de custo e detecção completas');
+    expect(() => service.compare(before, snapshot({
+      comparisonScope: { ...full, subscriptionIds: ['sub-a', 'SUB-A', 'sub-b'] },
+    }))).toThrow('assinaturas duplicadas');
+    expect(() => service.compare(before, snapshot({
+      comparisonScope: full, costs: { ...mockCostSummary, currency: 'BRL' },
+    }))).toThrow('moedas diferentes');
+    const legacy = snapshot();
+    delete legacy.comparisonScope;
+    expect(() => service.compare(legacy, snapshot())).toThrow('sem metadados');
   });
 
   it('ranks bucket deltas by absolute movement and drops unchanged entries', () => {
@@ -67,6 +107,16 @@ describe('CostDiffService', () => {
     expect(diff.resolvedIdleResources).toEqual(['vm-a']);
   });
 
+  it('matches resource IDs case-insensitively between snapshots', () => {
+    const item = mockIdleResources[0]!;
+    const diff = service.compare(
+      snapshot({ idleResources: [item] }),
+      snapshot({ idleResources: [{ ...item, resource: { ...item.resource, id: item.resource.id.toUpperCase() } }] }),
+    );
+    expect(diff.newIdleResources).toEqual([]);
+    expect(diff.resolvedIdleResources).toEqual([]);
+  });
+
   it('loads a snapshot back from a generated HTML report', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'aca-diff-'));
     const file = path.join(directory, 'report.html');
@@ -75,6 +125,7 @@ describe('CostDiffService', () => {
       generateStaticReport({
         generatedAt: '2026-01-01T00:00:00.000Z',
         subscriptionId: 'sub-id',
+        comparisonScope: snapshot().comparisonScope!,
         costs: mockCostSummary,
         idleResources: mockIdleResources,
         recommendations: [],
@@ -87,6 +138,7 @@ describe('CostDiffService', () => {
     expect(loaded.costs.totalAmount).toBe(1105);
     expect(loaded.idleResources).toHaveLength(mockIdleResources.length);
     expect(loaded.generatedAt).toBe('2026-01-01T00:00:00.000Z');
+    expect(loaded.comparisonScope).toEqual(snapshot().comparisonScope);
   });
 
   it('loads a snapshot from a raw JSON file', async () => {
@@ -117,5 +169,19 @@ describe('CostDiffService', () => {
     await writeFile(file, JSON.stringify({ generatedAt: 'x' }), 'utf8');
 
     await expect(service.loadSnapshot(file)).rejects.toThrow(/dados de custo compar/i);
+  });
+
+  it('rejects incomplete or malformed snapshot data rather than inventing empty findings', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'aca-comparison-'));
+    const file = path.join(directory, 'snapshot.json');
+    try {
+      await writeFile(file, JSON.stringify({ ...snapshot(), idleResources: undefined }));
+      await expect(service.loadSnapshot(file)).rejects.toThrow(/dados de custo compar/i);
+      await writeFile(file, JSON.stringify({ ...snapshot(), idleResources: [{}] }));
+      await expect(service.loadSnapshot(file)).rejects.toThrow(/achados inválidos/i);
+    } finally {
+      await unlink(file);
+      await rmdir(directory);
+    }
   });
 });
