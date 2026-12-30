@@ -23,6 +23,10 @@ describe('toMonthlyAmount', () => {
   it('rejects units that cannot be projected without usage data', () => {
     expect(toMonthlyAmount(0.05, '1 GB')).toBeUndefined();
     expect(toMonthlyAmount(0.01, '10K')).toBeUndefined();
+    expect(toMonthlyAmount(0.05, '1 GB/Month')).toBeUndefined();
+    expect(toMonthlyAmount(0.05, '1 GB/Hour')).toBeUndefined();
+    expect(toMonthlyAmount(1, '0 Hour')).toBeUndefined();
+    expect(toMonthlyAmount(Infinity, '1 Hour')).toBeUndefined();
   });
 });
 
@@ -254,5 +258,79 @@ describe('PricingService', () => {
     await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' });
 
     expect(fetchImpl).toHaveBeenCalledTimes(5);
+  });
+
+  it('discards truncated results without disabling later queries', async () => {
+    const fetchImpl = vi.fn()
+      .mockImplementationOnce(async () => jsonResponse({
+        Items: [{ retailPrice: 1, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' }],
+        NextPageLink: 'https://prices.azure.com/api/retail/prices?page=2',
+      }));
+    for (let page = 2; page <= 5; page += 1) {
+      fetchImpl.mockResolvedValueOnce(jsonResponse({
+        Items: [],
+        NextPageLink: `https://prices.azure.com/api/retail/prices?page=${page + 1}`,
+      }));
+    }
+    fetchImpl.mockResolvedValueOnce(jsonResponse({
+      Items: [{ retailPrice: 2, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' }],
+    }));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+
+    expect(await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' })).toBeUndefined();
+    expect(service.isUnavailable).toBe(false);
+    expect((await service.getMonthlyPrice({ serviceName: 'Other', region: 'eastus' }))?.amount).toBe(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(6);
+  });
+
+  it.each([{}, { Items: [], NextPageLink: 123 }, null])('rejects malformed pages: %s', async (payload) => {
+    const fetchImpl = vi.fn(async () => jsonResponse(payload));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' })).toBeUndefined();
+    expect(service.isUnavailable).toBe(true);
+  });
+
+  it('ignores malformed items and meters with absent or mismatched currency or region', async () => {
+    const base = { retailPrice: 1, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' };
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      Items: [null, { ...base, currencyCode: undefined }, { ...base, currencyCode: 'BRL' },
+        { ...base, armRegionName: undefined }, { ...base, armRegionName: 'westus' },
+        { ...base, unitOfMeasure: 42 }, { ...base, meterName: '' }],
+    }));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' })).toBeUndefined();
+    expect(service.isUnavailable).toBe(false);
+  });
+
+  it('uses regex flags in cache keys and resets stateful patterns between items', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      Items: [
+        { retailPrice: 2, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', productName: 'Storage', armRegionName: 'eastus' },
+        { retailPrice: 1, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', productName: 'Storage', armRegionName: 'eastus' },
+      ],
+    }));
+    const service = new PricingService({ currency: 'usd', fetchImpl: fetchImpl as unknown as typeof fetch });
+    const base = { serviceName: 'Storage', region: 'eastus' };
+    expect(await service.getMonthlyPrice({ ...base, meterNamePattern: /disk/ })).toBeUndefined();
+    expect((await service.getMonthlyPrice({ ...base, meterNamePattern: /disk/i }))?.amount).toBe(1);
+    const meterNamePattern = /disk/gi;
+    const productNamePattern = /storage/gi;
+    meterNamePattern.lastIndex = 2;
+    productNamePattern.lastIndex = 2;
+    const price = await service.getMonthlyPrice({ ...base, meterNamePattern, productNamePattern });
+    expect(price?.amount).toBe(1);
+    expect(price?.currency).toBe('USD');
+    expect(meterNamePattern.lastIndex).toBe(2);
+    expect(productNamePattern.lastIndex).toBe(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects non-finite prices and retains positive prices below one cent', async () => {
+    const base = { currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' };
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      Items: [{ ...base, retailPrice: Infinity }, { ...base, retailPrice: NaN }, { ...base, retailPrice: 0.001 }],
+    }));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect((await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' }))?.amount).toBe(0.001);
   });
 });
