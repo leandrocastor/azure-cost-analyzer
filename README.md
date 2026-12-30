@@ -300,6 +300,8 @@ O relatório também mostra a cobertura de tags de responsável, que é o princi
 
 Quando disponível, o preço para estimar cada achado é obtido na [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices), que é pública, não exige autenticação e não consome a cota do tenant. Quando não é possível determinar o preço, a base heurística é identificada na evidência.
 
+A consulta considera somente medidores com moeda e região correspondentes e unidades temporais simples (hora, dia ou mês), não preços por GB ou outras unidades de consumo. O limite é de cinco páginas por consulta: se houver mais resultados ou a resposta for inválida, nenhum preço parcial é usado e a estimativa recorre à base heurística. O preço de lista e a heurística são projeções, não economias confirmadas nem limites superiores garantidos.
+
 Cada achado carrega a evidência que o sustenta:
 
 | Campo | Significado |

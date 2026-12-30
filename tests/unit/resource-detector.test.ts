@@ -57,7 +57,7 @@ vi.mock('@azure/arm-appservice', () => ({
 const priceFetchMock = vi.fn();
 
 /** Keeps the detector offline: pricing is an enrichment, not the subject of these tests. */
-const offlinePricing = (): PricingService => new PricingService({ fetchImpl: priceFetchMock as never });
+const offlinePricing = (currency = 'USD'): PricingService => new PricingService({ currency, fetchImpl: priceFetchMock as never });
 
 /**
  * Builds a metric series with enough samples to clear the minimum evidence bar.
@@ -301,7 +301,7 @@ describe('ResourceDetectorService', () => {
         }),
       });
 
-      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectUnattachedDisks();
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing('BRL')).detectUnattachedDisks();
 
       expect(items[0]?.estimatedMonthlySavings).toBe(174.93);
       expect(items[0]?.evidence?.savingsBasis).toBe('retail-price');
@@ -350,6 +350,23 @@ describe('ResourceDetectorService', () => {
       expect(items[0]?.evidence?.caveat).toBeDefined();
     });
 
+    it('marks a mismatched currency as heuristic rather than a list price', async () => {
+      disksListMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk-c',
+        name: 'disk-c', location: 'brazilsouth', sku: { name: 'Premium_LRS' }, diskState: 'Unattached', diskSizeGB: 128,
+      }]));
+      priceFetchMock.mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          Items: [{ retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
+        }),
+      });
+
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing('USD')).detectUnattachedDisks();
+      expect(items[0]?.estimatedMonthlySavings).toBe(30);
+      expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
+    });
+
     it('prices a public IP by its own meter and not by the prefix meter', async () => {
       publicIpListAllMock.mockReturnValue(
         iterable([
@@ -371,7 +388,7 @@ describe('ResourceDetectorService', () => {
         }),
       });
 
-      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectUnusedPublicIPs();
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing('BRL')).detectUnusedPublicIPs();
 
       // "Standard Static IP Addresses" is an IP Prefix meter and would overstate it.
       expect(items[0]?.evidence?.savingsBasisDetail).toContain('Standard IPv4 Static Public IP');
@@ -937,7 +954,7 @@ describe('ResourceDetectorService', () => {
         }),
       });
 
-      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectStoppedVMsWithBilledDisks();
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing('BRL')).detectStoppedVMsWithBilledDisks();
 
       expect(items).toHaveLength(1);
       expect(items[0]?.reason).toContain('desligada');

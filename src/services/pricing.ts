@@ -8,7 +8,7 @@
  * defensible numbers instead of guesses.
  *
  * Prices are list prices: they ignore Enterprise Agreement discounts, reservations
- * and negotiated rates, so callers must present them as an upper-bound estimate.
+ * and negotiated rates. They are estimates, not verified savings or a proven bound.
  *
  * @see https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices
  */
@@ -87,25 +87,13 @@ export type PricingServiceOptions = {
  * per-GB or per-10K-operations meters.
  */
 export const toMonthlyAmount = (unitPrice: number, unitOfMeasure: string): number | undefined => {
-  const normalized = unitOfMeasure.trim().toLowerCase();
-
-  if (normalized.includes('hour')) {
-    // Meters can be quoted in blocks, e.g. "100 Hours".
-    const quantity = Number.parseFloat(normalized) || 1;
-    return (unitPrice / quantity) * HOURS_PER_MONTH;
-  }
-
-  if (normalized.includes('month')) {
-    const quantity = Number.parseFloat(normalized) || 1;
-    return unitPrice / quantity;
-  }
-
-  if (normalized.includes('day')) {
-    const quantity = Number.parseFloat(normalized) || 1;
-    return (unitPrice / quantity) * 30;
-  }
-
-  return undefined;
+  const match = /^(?:(\d+(?:\.\d+)?)\s*\/?\s*)?(hours?|months?|days?)$/i.exec(unitOfMeasure.trim());
+  if (!match || !Number.isFinite(unitPrice) || unitPrice < 0) return undefined;
+  const quantity = match[1] === undefined ? 1 : Number(match[1]);
+  if (!Number.isFinite(quantity) || quantity <= 0) return undefined;
+  const unit = match[2]!.toLowerCase();
+  const multiplier = unit.startsWith('hour') ? HOURS_PER_MONTH : unit.startsWith('day') ? 30 : 1;
+  return (unitPrice / quantity) * multiplier;
 };
 
 /**
@@ -121,7 +109,7 @@ export class PricingService {
   private unavailable = false;
 
   public constructor(options: PricingServiceOptions = {}) {
-    this.currency = options.currency ?? 'USD';
+    this.currency = (options.currency ?? 'USD').toUpperCase();
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 10_000;
   }
@@ -136,7 +124,11 @@ export class PricingService {
       return undefined;
     }
 
-    const cacheKey = `${query.serviceName}|${query.region}|${query.armSkuName ?? ''}|${query.meterName ?? ''}|${query.meterNamePattern?.source ?? ''}|${query.productNamePattern?.source ?? ''}`;
+    const cacheKey = JSON.stringify([
+      query.serviceName, query.region, query.armSkuName, query.meterName,
+      query.meterNamePattern?.source, query.meterNamePattern?.flags,
+      query.productNamePattern?.source, query.productNamePattern?.flags,
+    ]);
     const cached = this.cache.get(cacheKey);
     if (cached !== undefined) {
       return cached ?? undefined;
@@ -144,7 +136,7 @@ export class PricingService {
 
     try {
       const items = await this.fetchPrices(query);
-      const price = this.selectCheapestMonthlyPrice(items, query);
+      const price = items ? this.selectCheapestMonthlyPrice(items, query) : undefined;
       this.cache.set(cacheKey, price ?? null);
       return price;
     } catch (error: unknown) {
@@ -163,7 +155,7 @@ export class PricingService {
     return this.unavailable;
   }
 
-  private async fetchPrices(query: PriceQuery): Promise<RetailPriceItem[]> {
+  private async fetchPrices(query: PriceQuery): Promise<RetailPriceItem[] | undefined> {
     const filters = [
       `serviceName eq '${escapeODataLiteral(query.serviceName)}'`,
       `armRegionName eq '${escapeODataLiteral(query.region)}'`,
@@ -187,22 +179,27 @@ export class PricingService {
 
   /**
    * The API pages at 100 items, so a broad catalog would silently hide the meter we
-   * are looking for. Paging is capped because a query that needs more than a few
-   * pages is too broad to yield a meaningful price anyway.
+   * are looking for. A result is usable only if the page limit did not truncate it.
    */
-  private async fetchAllPages(firstUrl: string): Promise<RetailPriceItem[]> {
+  private async fetchAllPages(firstUrl: string): Promise<RetailPriceItem[] | undefined> {
     const items: RetailPriceItem[] = [];
     let next: string | undefined = firstUrl;
     let page = 0;
 
     while (next && page < MAX_PRICE_PAGES) {
       const payload = await this.fetchPage(next);
-      items.push(...(payload.Items ?? []));
+      if (!payload || !Array.isArray(payload.Items)) {
+        throw new Error('Retail Prices returned a page without a valid item list.');
+      }
+      if (payload.NextPageLink != null && typeof payload.NextPageLink !== 'string') {
+        throw new Error('Retail Prices returned an invalid next page link.');
+      }
+      items.push(...payload.Items);
       next = payload.NextPageLink;
       page += 1;
     }
 
-    return items;
+    return next ? undefined : items;
   }
 
   private async fetchPage(url: string): Promise<RetailPricesResponse> {
@@ -228,34 +225,52 @@ export class PricingService {
    */
   private selectCheapestMonthlyPrice(items: RetailPriceItem[], query: PriceQuery): MonthlyPrice | undefined {
     let best: MonthlyPrice | undefined;
+    let bestAmount = Infinity;
+    const meterPattern = query.meterNamePattern && new RegExp(query.meterNamePattern.source, query.meterNamePattern.flags);
+    const productPattern = query.productNamePattern && new RegExp(query.productNamePattern.source, query.productNamePattern.flags);
 
     for (const item of items) {
+      if (
+        !item || typeof item !== 'object' ||
+        typeof item.currencyCode !== 'string' ||
+        item.currencyCode.toUpperCase() !== this.currency ||
+        typeof item.armRegionName !== 'string' ||
+        item.armRegionName.toLowerCase() !== query.region.toLowerCase() ||
+        typeof item.meterName !== 'string' || !item.meterName.trim() ||
+        typeof item.unitOfMeasure !== 'string' ||
+        (productPattern && typeof item.productName !== 'string')
+      ) {
+        continue;
+      }
       if (EXCLUDED_METER_PATTERN.test(item.meterName)) {
         continue;
       }
 
-      if (query.meterNamePattern && !query.meterNamePattern.test(item.meterName)) {
+      if (meterPattern) meterPattern.lastIndex = 0;
+      if (meterPattern && !meterPattern.test(item.meterName)) {
         continue;
       }
 
-      if (query.productNamePattern && !query.productNamePattern.test(item.productName)) {
+      if (productPattern) productPattern.lastIndex = 0;
+      if (productPattern && !productPattern.test(item.productName)) {
         continue;
       }
 
       const unitPrice = item.retailPrice ?? item.unitPrice;
-      if (typeof unitPrice !== 'number' || unitPrice <= 0) {
+      if (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice <= 0) {
         continue;
       }
 
       const amount = toMonthlyAmount(unitPrice, item.unitOfMeasure ?? '');
-      if (amount === undefined || amount <= 0) {
+      if (amount === undefined || !Number.isFinite(amount) || amount <= 0) {
         continue;
       }
 
-      if (!best || amount < best.amount) {
+      if (amount < bestAmount) {
+        bestAmount = amount;
         best = {
-          amount: Number(amount.toFixed(2)),
-          currency: item.currencyCode ?? this.currency,
+          amount: Number(amount.toFixed(2)) || amount,
+          currency: this.currency,
           meterName: item.meterName ?? 'unknown',
           unitOfMeasure: item.unitOfMeasure ?? 'unknown',
           region: item.armRegionName ?? query.region,

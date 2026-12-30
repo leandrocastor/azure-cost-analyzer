@@ -289,6 +289,8 @@ The report also shows owner tag coverage, the key maturity indicator for enablin
 
 When available, prices for each estimate come from the [Azure Retail Prices API](https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices), which is public, requires no authentication, and does not consume the tenant quota. If a price cannot be determined, the evidence identifies the heuristic fallback.
 
+Lookups only use meters matching the requested currency and region with simple time units (hour, day, or month), not per-GB or other usage-based rates. Each query is limited to five pages: if more results exist or the response is invalid, no partial price is used and the estimate falls back to a heuristic. List prices and heuristics are projections, not confirmed savings or guaranteed upper bounds.
+
 Every finding carries the evidence behind it:
 
 | Field | Meaning |
