@@ -212,6 +212,7 @@ export class ResourceDetectorService {
               idleScore: 92,
               fallbackMonthlySavings: 120,
               observationWindowDays: 7,
+              priceQuery: this.buildVmPriceQuery(resource, vm),
               evidenceMetrics: [
                 { label: 'CPU média', value: Number(avgCpu.toFixed(2)), unit: '%', threshold: 5, comparison: 'below' },
                 { label: 'CPU máxima', value: Number(this.metricMax(metrics).toFixed(2)), unit: '%' },
@@ -1022,7 +1023,7 @@ export class ResourceDetectorService {
         return {
           amount: price.amount,
           basis: 'retail-price',
-          detail: `Preço de lista Azure para ${price.meterName} em ${price.region} (${price.currency}, ${price.unitOfMeasure}), projetado para 730 horas/mês.`,
+          detail: `Preço de lista Azure para ${price.meterName}${price.productName ? `, produto ${price.productName}` : ''} em ${price.region} (${price.currency}, ${price.unitOfMeasure}), projetado para 730 horas/mês.`,
         };
       }
     }
@@ -1046,8 +1047,6 @@ export class ResourceDetectorService {
     }
 
     switch (resource.type.toLowerCase()) {
-      case 'microsoft.compute/virtualmachines':
-        return { serviceName: 'Virtual Machines', region, armSkuName: resource.sku };
       case 'microsoft.network/publicipaddresses':
         return { serviceName: 'Virtual Network', region, meterNamePattern: this.publicIpMeterPattern(resource.sku) };
       default:
@@ -1056,6 +1055,29 @@ export class ResourceDetectorService {
         // they intentionally stay on the heuristic instead of borrowing a wrong meter.
         return undefined;
     }
+  }
+
+  private buildVmPriceQuery(resource: Resource, vm: ResourceLike): PriceQuery | undefined {
+    const vmSize = readProperty<{ vmSize?: unknown }>(vm, 'hardwareProfile')?.vmSize;
+    const osType = readProperty<{ osDisk?: { osType?: unknown } }>(vm, 'storageProfile')?.osDisk?.osType;
+    const priority = readProperty<unknown>(vm, 'priority');
+    const licenseType = readProperty<unknown>(vm, 'licenseType');
+    if (
+      !resource.location || resource.location.toLowerCase() === 'global' ||
+      typeof vmSize !== 'string' || !vmSize.trim() ||
+      typeof osType !== 'string' || !['windows', 'linux'].includes(osType.toLowerCase()) ||
+      (priority !== undefined && (typeof priority !== 'string' || priority.toLowerCase() !== 'regular')) ||
+      (licenseType !== undefined && licenseType !== '')
+    ) {
+      return undefined;
+    }
+
+    return {
+      serviceName: 'Virtual Machines',
+      region: resource.location,
+      armSkuName: vmSize.trim(),
+      productNamePattern: osType.toLowerCase() === 'windows' ? /\bwindows\b/i : /^(?!.*\bwindows\b).*$/i,
+    };
   }
 
   /**

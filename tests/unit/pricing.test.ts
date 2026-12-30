@@ -116,6 +116,7 @@ describe('PricingService', () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({
         Items: [
+          { retailPrice: 0.001, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'S1 App', productName: '', armRegionName: 'brazilsouth' },
           { retailPrice: 0.122, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'S1 App', productName: 'Azure App Service Standard Plan - Linux', armRegionName: 'brazilsouth' },
           { retailPrice: 0.09, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'S1 App', productName: 'Azure App Service Standard Plan', armRegionName: 'brazilsouth' },
         ],
@@ -151,10 +152,20 @@ describe('PricingService', () => {
     expect(decodeURIComponent(String(fetchImpl.mock.calls[0]?.[0]))).toContain("O''Brien");
   });
 
+  it('rejects meters whose exact SKU or meter name differs from the query', async () => {
+    const base = { retailPrice: 1, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus', armSkuName: 'SKU-A' };
+    const fetchImpl = vi.fn(async () => jsonResponse({ Items: [
+      { ...base, armSkuName: 'SKU-B' }, { ...base, armSkuName: undefined },
+      { ...base, meterName: 'Other' },
+    ] }));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus', armSkuName: 'SKU-A', meterName: 'Disk' })).toBeUndefined();
+  });
+
   it('caches lookups so a report does not repeat the same query', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({
-        Items: [{ retailPrice: 0.1, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3', armRegionName: 'eastus' }],
+        Items: [{ retailPrice: 0.1, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3', armRegionName: 'eastus', armSkuName: 'Standard_D2s_v3' }],
       }),
     );
 

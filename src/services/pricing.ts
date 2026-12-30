@@ -64,6 +64,7 @@ export type MonthlyPrice = {
   amount: number;
   currency: string;
   meterName: string;
+  productName?: string;
   unitOfMeasure: string;
   region: string;
 };
@@ -219,9 +220,8 @@ export class PricingService {
   }
 
   /**
-   * Picks the cheapest eligible meter. A SKU in a region exposes several meters
-   * (Windows and Linux, different tiers); the cheapest keeps the savings estimate
-   * conservative, which is the safer error to make when advising a customer.
+   * Picks the cheapest eligible meter after applying the query's product filters.
+   * This is a list-price estimate, not a guarantee of actual charges or savings.
    */
   private selectCheapestMonthlyPrice(items: RetailPriceItem[], query: PriceQuery): MonthlyPrice | undefined {
     let best: MonthlyPrice | undefined;
@@ -236,9 +236,13 @@ export class PricingService {
         item.currencyCode.toUpperCase() !== this.currency ||
         typeof item.armRegionName !== 'string' ||
         item.armRegionName.toLowerCase() !== query.region.toLowerCase() ||
+        (query.armSkuName && (typeof item.armSkuName !== 'string' ||
+          item.armSkuName.toLowerCase() !== query.armSkuName.toLowerCase())) ||
+        (query.meterName && (typeof item.meterName !== 'string' ||
+          item.meterName.toLowerCase() !== query.meterName.toLowerCase())) ||
         typeof item.meterName !== 'string' || !item.meterName.trim() ||
         typeof item.unitOfMeasure !== 'string' ||
-        (productPattern && typeof item.productName !== 'string')
+        (productPattern && (typeof item.productName !== 'string' || !item.productName.trim()))
       ) {
         continue;
       }
@@ -272,6 +276,7 @@ export class PricingService {
           amount: Number(amount.toFixed(2)) || amount,
           currency: this.currency,
           meterName: item.meterName ?? 'unknown',
+          ...(typeof item.productName === 'string' && item.productName.trim() ? { productName: item.productName } : {}),
           unitOfMeasure: item.unitOfMeasure ?? 'unknown',
           region: item.armRegionName ?? query.region,
         };

@@ -302,6 +302,8 @@ Quando disponível, o preço para estimar cada achado é obtido na [Azure Retail
 
 A consulta considera somente medidores com moeda e região correspondentes e unidades temporais simples (hora, dia ou mês), não preços por GB ou outras unidades de consumo. O limite é de cinco páginas por consulta: se houver mais resultados ou a resposta for inválida, nenhum preço parcial é usado e a estimativa recorre à base heurística. O preço de lista e a heurística são projeções, não economias confirmadas nem limites superiores garantidos.
 
+Para VMs, o preço de lista é filtrado pelo tamanho e pelo sistema operacional Windows ou Linux informado no disco do SO; o produto selecionado aparece na evidência. Sem tamanho ou SO reconhecido, ou com prioridade Spot/Low ou licenciamento especial informado, a estimativa é heurística. A seleção não valida a vigência do preço, a imagem, licenças de software ou o contrato; confira esses dados antes de tomar decisões.
+
 Cada achado carrega a evidência que o sustenta:
 
 | Campo | Significado |
