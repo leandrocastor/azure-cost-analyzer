@@ -150,6 +150,8 @@ Ou seja, 4 assinaturas com `--period 3` consomem 12 QPU e estouram a janela de 1
 
 Se preferir acelerar, reduza o `--period` ou limite as assinaturas com `--subscription`.
 
+As consultas paginadas rejeitam páginas sem `columns` ou `rows`, estruturas inconsistentes e links de continuação inválidos. Nesse caso, o resultado parcial não é usado nem armazenado em cache; a exportação sinaliza as consultas indisponíveis. Uma página vazia válida contém `rows: []`.
+
 Qualquer outro comando (`costs`, `detect`, `recommend`, `dashboard`) também pode ser executado da mesma forma, bastando trocar `export` pelo comando desejado — porém esses comandos exigem uma única assinatura (via `--subscription` ou `AZURE_SUBSCRIPTION_ID`).
 
 ## Configuração
