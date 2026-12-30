@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { validEnv, mockCostSummary, mockIdleResources, mockRecommendations } from '../fixtures/mock-data';
 import { generateStaticReport } from '@/dashboard/report';
-import type { GovernanceReport, WafScorecard } from '@/models';
+import type { GovernanceReport, UnitEconomicsReport, WafScorecard } from '@/models';
 
 const spinner = {
   start: vi.fn(() => spinner),
@@ -147,6 +147,52 @@ describe('CLI command classes', () => {
     expect(data.waf.grade).toBeNull();
     expect(data.waf.checks.find((check) => check.id === 'orphaned-resources')?.status).toBe('not-applicable');
     expect(data.governance.summary).toContain('Coleta parcial');
+  });
+
+  it('marks tag-attributed costs as partial when a subscription ledger fails', async () => {
+    const first = { ...mockIdleResources[0]!.resource, id: '/subscriptions/sub-a/resourceGroups/rg/providers/type/a', tags: { app: 'checkout' } };
+    const second = { ...mockIdleResources[0]!.resource, id: '/subscriptions/sub-b/resourceGroups/rg/providers/type/b', tags: { app: 'billing' } };
+    resourceDetectorMock.getInventory.mockReturnValueOnce([first]).mockReturnValueOnce([second]);
+    costAnalyzerMock.queryResourceCosts
+      .mockResolvedValueOnce({
+        currency: mockCostSummary.currency, months: ['2026-08'], completeMonths: ['2026-08'],
+        resources: { [first.id.toLowerCase()]: { '2026-08': 5 } },
+      })
+      .mockRejectedValueOnce(new Error('subscription B unavailable'));
+    await ExportCommand.run(['--output', reportOutputPath, '--no-remediation']);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { unitEconomics: UnitEconomicsReport };
+    expect(data.unitEconomics.ledgerQueriesComplete).toBe(false);
+    expect(data.unitEconomics.missingCostResourceCount).toBe(1);
+    expect(data.unitEconomics.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'checkout', monthlyCost: 5 }),
+      expect.objectContaining({ key: 'billing', monthlyCost: null }),
+    ]));
+  });
+
+  it('exports signed resource adjustments without aborting the report', async () => {
+    const resource = {
+      ...mockIdleResources[0]!.resource,
+      id: '/subscriptions/sub-a/resourceGroups/rg/providers/type/a',
+      tags: { app: 'checkout' },
+    };
+    resourceDetectorMock.detectAll.mockResolvedValueOnce([]);
+    resourceDetectorMock.getInventory.mockReturnValueOnce([resource]);
+    optimizerMock.generateRecommendations.mockResolvedValueOnce([]);
+    costAnalyzerMock.queryResourceCosts.mockResolvedValueOnce({
+      currency: mockCostSummary.currency, months: ['2026-08'], completeMonths: ['2026-08'],
+      resources: { [resource.id.toLowerCase()]: { '2026-08': -2 } },
+    });
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { unitEconomics: UnitEconomicsReport };
+    expect(data.unitEconomics).toMatchObject({
+      ledgerQueriesComplete: true,
+      taggedMonthlyCost: -2,
+      entries: [expect.objectContaining({ key: 'checkout', monthlyCost: -2, shareOfTaggedTotal: null })],
+    });
   });
 
   beforeEach(() => {
