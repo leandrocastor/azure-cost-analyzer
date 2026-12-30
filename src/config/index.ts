@@ -19,6 +19,10 @@ const baseConfigSchema = z.object({
   LOG_LEVEL: logLevelSchema.default('info'),
   LOG_FORMAT: logFormatSchema.default('auto'),
   DASHBOARD_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  DASHBOARD_HOST: z.string().trim().min(1).default('127.0.0.1'),
+  DASHBOARD_ALLOWED_HOSTS: z.string().trim().min(1).default('localhost,127.0.0.1,::1'),
+  DASHBOARD_USERNAME: z.string().trim().min(1).optional(),
+  DASHBOARD_PASSWORD: z.string().min(16).optional(),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 });
 
@@ -47,6 +51,13 @@ const configSchema = baseConfigSchema.superRefine((value, ctx) => {
         message: 'AZURE_CLIENT_SECRET is required when AUTH_METHOD=service-principal',
       });
     }
+  }
+  if ((value.DASHBOARD_USERNAME === undefined) !== (value.DASHBOARD_PASSWORD === undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['DASHBOARD_PASSWORD'],
+      message: 'DASHBOARD_USERNAME and DASHBOARD_PASSWORD must be configured together',
+    });
   }
 });
 

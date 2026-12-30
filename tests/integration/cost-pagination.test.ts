@@ -174,7 +174,7 @@ describe('Cost Management pagination through the real SDK pipeline', () => {
     expect(summary.byService).toEqual({ Compute: 85 });
     expect(calls).toHaveLength(3);
     expect(calls.map((call) => call.url)).toEqual([
-      `${endpoint.replace('/subscriptions/', '//subscriptions/')}?api-version=2025-03-01`,
+      `${endpoint.replace('/subscriptions/', '//subscriptions/')}?api-version=2026-06-01`,
       continuation,
       continuation,
     ]);

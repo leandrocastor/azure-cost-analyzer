@@ -55,6 +55,8 @@ High-risk actions and every `DELETE`/`CLEANUP` require the exact confirmation `C
 
 Summary, per-resource, tagged and history queries **automatically retrieve every page** indicated by `nextLink`, preserving the original query body and SDK authentication. Every request respects QPU pacing and HTTP 429 handling. No totals or coverage are cached/published if any page fails. Unexpected endpoints/subscriptions, repeated continuation tokens or incompatible columns fail explicitly rather than producing partial data or loops. Online consolidation rejects mixed currencies: use separate `--subscription` exports or the offline per-currency investigation. Individual detector failures remain visible as partial coverage in exported reports, `detect`/`recommend` warnings and `/api/summary`'s `warnings`. List APIs preserve their response shape and expose `X-Analysis-Partial`. Valid findings from other detectors are retained; no findings does not prove no waste.
 
+FOCUS investigations separate rows with `CommitmentDiscountId` from commitment-like rows with no identifier. This reports observed coverage, but does not confirm utilization, expiration, contracted price or realized cash release. Live reports still do not query commitment coverage/utilization.
+
 Uncompressed CSVs are read incrementally, including files larger than 50 MiB. Evidence and reports still reside in memory: there is a combined limit of **250,000 selected rows** and **64 Mi UTF-16 code units in their fields**, plus 8 Mi UTF-16 code units per CSV record. Memory use and report size grow with the evidence; assess machine capacity before processing large volumes. Amounts support up to 18 fractional and 30 integer digits, including scientific notation within those limits. Invalid data fails the investigation rather than silently dropping charges. Identical files are rejected; repeated rows are retained with a warning because they can be legitimate. Rows outside the two selected periods are counted as excluded. Results are deterministic for the same files, input order and periods.
 
 As a reference, a local synthetic test with 120,000 selected rows and a 55.6 MiB CSV peaked at approximately 652 MiB of resident memory and produced a 115 MiB JSON report. These figures vary by data, format, and environment; they are not a capacity guarantee.
@@ -166,6 +168,10 @@ Copy `.env.example` to `.env` and update the values.
 | `LOG_LEVEL` | No | `info` | `error`, `warn`, `info`, or `debug` |
 | `LOG_FORMAT` | No | `auto` | `auto`, `json`, or `text` |
 | `DASHBOARD_PORT` | No | `3000` | Dashboard server port |
+| `DASHBOARD_HOST` | No | `127.0.0.1` | Bind interface. Remote binding requires HTTP credentials |
+| `DASHBOARD_ALLOWED_HOSTS` | No | `localhost,127.0.0.1,::1` | CSV allowlist of accepted Host headers |
+| `DASHBOARD_USERNAME` | No | - | HTTP basic username. Configure with `DASHBOARD_PASSWORD` |
+| `DASHBOARD_PASSWORD` | No | - | HTTP basic password, at least 16 characters |
 
 ## Usage
 
@@ -207,7 +213,7 @@ cost-analyzer recommend --min-savings 50 --max-risk medium --limit 10
 cost-analyzer dashboard --port 3000 --open
 ```
 
-The server listens only on `127.0.0.1`; it has no authentication and must not be exposed through a proxy. Costs use the billing currency and dashboard estimates use USD prices.
+By default, the server uses `127.0.0.1` and remains local. For remote binding, configure `DASHBOARD_HOST`, `DASHBOARD_ALLOWED_HOSTS`, `DASHBOARD_USERNAME`, and `DASHBOARD_PASSWORD`; the server rejects remote binding without both credentials and protects assets and APIs with HTTP basic. This reduces exposure but does not replace TLS or an authenticated reverse proxy. Costs use the billing currency; estimates use USD prices. Detectors and queries are cached for `CACHE_TTL_MINUTES` to avoid repeated Azure collection.
 
 Dashboard APIs:
 

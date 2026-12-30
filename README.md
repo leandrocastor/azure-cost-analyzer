@@ -63,6 +63,8 @@ Arquivos CSV descompactados são lidos incrementalmente, inclusive acima de 50 M
 
 Como referência, um teste local sintético com 120.000 linhas selecionadas e CSV de 55,6 MiB usou aproximadamente 652 MiB de memória residente no pico e gerou JSON de 115 MiB. Esses números variam conforme dados, formato e ambiente; não representam garantia de capacidade.
 
+A investigação FOCUS separa linhas com `CommitmentDiscountId` e linhas indicativas de uso comprometido sem identificador. Isso mostra cobertura observada, mas não confirma utilização, vencimento, preço contratado ou caixa efetivamente liberada. No modo ao vivo, os relatórios continuam sem consultar cobertura/utilização desses contratos.
+
 O HTML padrão é `azure-cost-investigation.html`; JSON vai para stdout quando `--output` não é informado. A gravação com `--output` **não sobrescreve arquivos existentes** e usa permissões `0600` em sistemas POSIX. Relatórios contêm identificadores e valores financeiros: revise-os antes de compartilhar. Para reportar problemas à comunidade, use o exemplo sintético ou um caso anonimizado, nunca sua fatura real.
 
 ## Funcionalidades
@@ -169,6 +171,10 @@ Copie `.env.example` para `.env` e atualize os valores.
 | `LOG_LEVEL` | Não | `info` | `error`, `warn`, `info` ou `debug` |
 | `LOG_FORMAT` | Não | `auto` | `auto`, `json` ou `text` |
 | `DASHBOARD_PORT` | Não | `3000` | Porta do servidor do dashboard |
+| `DASHBOARD_HOST` | Não | `127.0.0.1` | Interface de bind. Bind remoto exige credenciais HTTP |
+| `DASHBOARD_ALLOWED_HOSTS` | Não | `localhost,127.0.0.1,::1` | Lista CSV de Host headers aceitos |
+| `DASHBOARD_USERNAME` | Não | - | Usuário HTTP basic. Configure junto com `DASHBOARD_PASSWORD` |
+| `DASHBOARD_PASSWORD` | Não | - | Senha HTTP basic com pelo menos 16 caracteres |
 
 ## Uso
 
@@ -210,7 +216,7 @@ cost-analyzer recommend --min-savings 50 --max-risk medium --limit 10
 cost-analyzer dashboard --port 3000 --open
 ```
 
-O servidor escuta apenas em `127.0.0.1`; não possui autenticação e não deve ser exposto por proxy. Os custos usam a moeda de faturamento e as estimativas do dashboard usam preços em USD.
+Por padrão, o servidor usa `127.0.0.1` e permanece local. Para bind remoto, configure `DASHBOARD_HOST`, `DASHBOARD_ALLOWED_HOSTS`, `DASHBOARD_USERNAME` e `DASHBOARD_PASSWORD`; o servidor rejeita bind remoto sem as duas credenciais e protege assets e APIs com HTTP basic. Isso reduz exposição, mas não substitui TLS ou um proxy autenticado. Custos usam a moeda de faturamento; estimativas usam preços em USD. Detectores e consultas são cacheados por `CACHE_TTL_MINUTES` para evitar coleta Azure repetida.
 
 APIs do dashboard:
 

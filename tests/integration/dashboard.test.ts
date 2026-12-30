@@ -168,6 +168,50 @@ describe('dashboard routes', () => {
     expect(response.status).toBe(403);
   });
 
+  it('requires basic auth when dashboard credentials are configured', async () => {
+    const protectedApp = createDashboardApp({
+      subscriptionId: 'sub',
+      authUsername: 'finops',
+      authPassword: 'a-secure-dashboard-password',
+      publicDir: path.resolve(__dirname, '../../src/dashboard/public'),
+      costAnalyzer: { queryCosts: vi.fn(async () => mockCostSummary) } as never,
+      resourceDetector: { detectAll: vi.fn(async () => mockIdleResources) } as never,
+      optimizer: { generateRecommendations: vi.fn(async () => mockRecommendations) } as never,
+    });
+    const unauthorized = await request(protectedApp).get('/api/summary');
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers['www-authenticate']).toContain('Basic');
+    const authorized = await request(protectedApp)
+      .get('/api/summary')
+      .auth('finops', 'a-secure-dashboard-password');
+    expect(authorized.status).toBe(200);
+  });
+
+  it('rejects invalid basic auth credentials', async () => {
+    const protectedApp = createDashboardApp({
+      subscriptionId: 'sub',
+      authUsername: 'finops',
+      authPassword: 'a-secure-dashboard-password',
+      costAnalyzer: { queryCosts: vi.fn(async () => mockCostSummary) } as never,
+      resourceDetector: { detectAll: vi.fn(async () => mockIdleResources) } as never,
+      optimizer: { generateRecommendations: vi.fn(async () => mockRecommendations) } as never,
+    });
+    const response = await request(protectedApp)
+      .get('/api/summary')
+      .auth('finops', 'wrong-password');
+    expect(response.status).toBe(401);
+  });
+
+  it('does not start a remote dashboard without credentials', async () => {
+    process.env = { ...process.env, ...validEnv, DASHBOARD_HOST: '0.0.0.0' };
+    resetConfig();
+    await expect(startDashboardServer({
+      host: '0.0.0.0',
+      port: 0,
+      subscriptionId: 'sub-id',
+    })).rejects.toThrow('Remote dashboard binding requires');
+  });
+
   it('rate-limits the static asset fallback after 120 requests', async () => {
     const isolatedApp = makeApp();
     const promises = Array.from({ length: 122 }, () =>
@@ -189,7 +233,7 @@ describe('dashboard routes', () => {
   });
 
   it('starts the dashboard server with graceful shutdown hooks', async () => {
-    process.env = { ...process.env, ...validEnv };
+    process.env = { ...process.env, ...validEnv, DASHBOARD_HOST: '127.0.0.1', DASHBOARD_USERNAME: undefined, DASHBOARD_PASSWORD: undefined };
     resetConfig();
     const server = await startDashboardServer({
       port: 0,
@@ -224,7 +268,7 @@ describe('dashboard routes', () => {
     const address = blocker.address();
     const occupiedPort = typeof address === 'object' && address ? address.port : 0;
 
-    process.env = { ...process.env, ...validEnv };
+    process.env = { ...process.env, ...validEnv, DASHBOARD_HOST: '127.0.0.1', DASHBOARD_USERNAME: undefined, DASHBOARD_PASSWORD: undefined };
     resetConfig();
 
     await expect(
