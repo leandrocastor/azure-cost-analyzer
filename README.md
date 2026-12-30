@@ -92,6 +92,10 @@ O HTML padrão é `azure-cost-investigation.html`; JSON vai para stdout quando `
 - **Evidência auditável em cada achado**: janela de observação, número de pontos coletados, métricas usadas, origem do preço e nível de confiança
 - **Scorecard inspirado no Well-Architected Framework** (pilar Cost Optimization): oito controles; nota e conceito somente quando todos podem ser avaliados
 - **Custo da inação**: ao comparar relatórios, apresenta estimativas retrospectivas e projeções, não perdas comprovadas ou economia realizada
+- **Cobertura de compromissos na investigação FOCUS**: separa linhas com `CommitmentDiscountId` das linhas indicativas de reserva/Savings Plan sem identificador, por moeda e período; não confirma utilização, vencimento, caixa liberada ou economia realizada
+- **Dashboard local ou remoto controlado**: Express com Host allowlist, resposta `no-store`, cache TTL compartilhado e HTTP basic obrigatório para bind remoto
+- Atualizações compatíveis de SDK Azure, OCLIF e ferramentas de teste; Node.js 22+ e lockfile reproduzível
+- CI com Node.js 22 e 24, testes unitários/integração/E2E, npm audit e CodeQL
 - Dashboard local em Express com análise, alertas de cobertura e detalhamento de custos
 - TypeScript estrito, validação com Zod, logging com Winston, cobertura com Vitest, ESLint e Prettier
 
@@ -557,11 +561,46 @@ Cada plano de remediação já trazia pré-checagem, comandos de aplicação e r
 
 Próximos diferenciais planejados:
 
-- [ ] **GitHub Action de custo em Pull Request** — comenta no PR o impacto estimado das mudanças de IaC antes do merge
-- [ ] **Visão multi-tenant consolidada** — um único relatório cobrindo vários tenants, para CSPs e MSPs
-- [ ] **Digest agendado no Teams e no Slack** — resumo periódico com histórico publicado em site estático
-- [ ] **Simulador de compromissos** — compara Reserved Instances, Savings Plans e Spot, com cálculo de payback. Não implementado ainda porque exige dados precisos de horas de uso real (não apenas preço de lista), para não arriscar apresentar números financeiros estimados como se fossem confirmados
-- [ ] **MCP Server** — expõe os achados como ferramentas para agentes de IA, permitindo perguntar "por que meu custo subiu?" direto no GitHub Copilot ou no Claude. Exige instalação local com um cliente MCP (VS Code, Claude Desktop) e, por isso, **não funciona na execução pontual via Azure Cloud Shell**
+**Estado atual:** investigação FOCUS auditável, conciliação conservadora, dashboard com bind remoto protegido opcional, cache compartilhado, preços e vigências validados, cobertura de compromissos no FOCUS e dependências compatíveis estão implementados. Algumas melhorias ainda aguardam integração da PR #110 e validação com uma assinatura Azure real.
+
+**Próximo marco recomendado:** inventário completo via Azure Resource Graph, coleta histórica contínua e autenticação Entra ID/RBAC. Em seguida: cobertura ao vivo de reservas/Savings Plans, simulador what-if e exportações operacionais em fila.
+
+### Plataforma e arquitetura
+- [ ] **Entra ID/OIDC e RBAC** — login corporativo, papéis por assinatura, segregação de tenants e trilha de auditoria
+- [ ] **Dashboard multi-tenancy** — um único workspace para vários tenants, adequado a CSP/MSP e empresas com contas separadas
+- [ ] **Cache distribuído e execução cluster-safe** — Redis/Cache para estado compartilhado, jobs concorrentes e implantação em várias réplicas
+- [ ] **API versionada e OpenAPI** — contratos estáveis, SDK, webhooks e integrações CI/CD
+- [ ] **Arquitetura orientada a filas** — coleta e exportações em segundo plano, circuit breakers, retries e limites por tenant
+
+### Coleta e dados
+- [ ] **Coleta contínua e snapshots históricos** — agenda periódica, retenção configurável e comparação temporal sem execução manual
+- [ ] **Inventário completo via Azure Resource Graph** — cobertura além dos detectores atuais, com relacionamentos e permissões parciais explícitas
+- [ ] **Change History e Azure Policy** — contexto de criação, mudança e conformidade para enriquecer causalidade e governança
+- [ ] **Cobertura Kubernetes e Databricks** — correlacionar clusters, namespaces, pools, jobs e recursos Azure subjacentes
+- [ ] **Relatório de compromissos ao vivo** — utilização e cobertura de Reservations/Savings Plans, vencimento, terminais e caixa efetivamente reduzida
+- [ ] **Unificação com reserva de marketplace e contratos EA/CSP** — separar descontos, créditos, compras e termos negociados por contexto real
+
+### Planejamento e execução
+- [ ] **Simulador what-if** — resize, shutdown, migração, Spot, reserva e mudança de região com cenários conservador/base/agressivo
+- [ ] **Análise de sensibilidade e payback** — intervalo de resultado, premissas visíveis e destino de capacidade
+- [ ] **Custos residuais e custos de execução** — destinação, migração, tráfego, backups, data egress, licenças e encargos que permanecem após ações
+- [ ] **GitHub Action de custo em Pull Request** — impacto estimado de mudanças de IaC antes do merge
+- [ ] **Digest agendado no Teams e no Slack** — resumo periódico com histórico, anomalias e ações pendentes
+- [ ] **MCP Server** — ferramentas para agentes de IA, como "por que o custo subiu?", com instalação local e controle de acesso
+
+### Experiência e plataforma de dados
+- [ ] **Dashboard moderno de drill-down** — filtros persistentes, comparativos, save views, exportação Excel/PDF e busca global
+- [ ] **Parquet/SQLite/warehouse opcional** — consultas históricas eficientes sem carregar toda a evidência em memória
+- [ ] **Streaming FOCUS e evidências externas** — processar volumes maiores com limites configuráveis e armazenamento incremental
+- [ ] **Relatórios móveis e alertas** — push/email/Teams quando anomalias, coberturas incompletas ou limites forem atingidos
+
+### Operação, observabilidade e segurança
+- [ ] **OpenTelemetry** — métricas, tracing distribuído e correlação de logs por tenant, assinatura e operação
+- [ ] **Health/readiness avançados** — dependências Azure, quota QPU, cache, fila e capacidade de arquivo
+- [ ] **Secret vault e proteção de credenciais** — integração com Key Vault, Managed Identity e rotatividade
+- [ ] **Supply-chain de software** — SBOM, assinatura de artefatos, provenance e política bloqueante de dependências
+- [ ] **Container/SAST/DAST e auditoria formal** — scanner contínuo, pentest e evidência de conformidade
+- [ ] **Modo sem escrita** — confirmações, pre-checks obrigatórios e auditoria completa para qualquer remediação
 
 ## Screenshot do dashboard
 
