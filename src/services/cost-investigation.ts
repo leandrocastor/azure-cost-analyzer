@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
+import { open } from 'node:fs/promises';
+import path from 'node:path';
 
 const SCALE = 10n ** 18n;
-export const MAX_INVESTIGATION_BYTES = 50 * 1024 * 1024;
+const MAX_RECORD_CHARACTERS = 8 * 1024 * 1024;
+const MAX_SELECTED_CHARACTERS = 64 * 1024 * 1024;
+const MAX_SELECTED_ROWS = 250_000;
 const REQUIRED_COLUMNS = [
   'BillingPeriodStart',
   'BillingPeriodEnd',
@@ -108,60 +112,96 @@ export type CostInvestigation = {
 
 type CsvRecord = { fields: string[]; record: number; startLine: number; endLine: number };
 
-function* csvRecords(content: string): Generator<CsvRecord> {
-  const text = content.replace(/^\uFEFF/, '');
-  let fields: string[] = [];
-  let field = '';
-  let quoted = false;
-  let closedQuote = false;
-  let line = 1;
-  let startLine = 1;
-  let record = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index]!;
-    if (quoted) {
-      if (character === '"') {
-        if (text[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-          closedQuote = true;
+class CsvParser {
+  private fields: string[] = [];
+  private field = '';
+  private quoted = false;
+  private quotePending = false;
+  private closedQuote = false;
+  private skipLf = false;
+  private firstCharacter = true;
+  private line = 1;
+  private startLine = 1;
+  private record = 0;
+  private recordCharacters = 0;
+
+  public *write(text: string): Generator<CsvRecord> {
+    for (const character of text) {
+      if (this.firstCharacter) {
+        this.firstCharacter = false;
+        if (character === '\uFEFF') continue;
+      }
+      if (this.skipLf) {
+        this.skipLf = false;
+        if (character === '\n') continue;
+      }
+      this.recordCharacters += character.length;
+      if (this.recordCharacters > MAX_RECORD_CHARACTERS) {
+        throw new Error(`CSV record starting at line ${this.startLine} exceeds 8 Mi characters.`);
+      }
+      if (this.quotePending) {
+        this.quotePending = false;
+        if (character === '"') {
+          this.field += '"';
+          continue;
         }
+        this.quoted = false;
+        this.closedQuote = true;
+      }
+      if (this.quoted) {
+        if (character === '"') {
+          this.quotePending = true;
+        } else if (character === '\r' || character === '\n') {
+          this.skipLf = character === '\r';
+          this.field += '\n';
+          this.line += 1;
+        } else {
+          this.field += character;
+        }
+      } else if (character === ',') {
+        this.fields.push(this.field);
+        this.field = '';
+        this.closedQuote = false;
       } else if (character === '\r' || character === '\n') {
-        if (character === '\r' && text[index + 1] === '\n') index += 1;
-        field += '\n';
-        line += 1;
+        this.skipLf = character === '\r';
+        this.fields.push(this.field);
+        if (this.fields.length !== 1 || this.fields[0]!.trim() !== '') {
+          yield {
+            fields: this.fields,
+            record: ++this.record,
+            startLine: this.startLine,
+            endLine: this.line,
+          };
+        }
+        this.fields = [];
+        this.field = '';
+        this.closedQuote = false;
+        this.line += 1;
+        this.startLine = this.line;
+        this.recordCharacters = 0;
+      } else if (character === '"' && this.field === '' && !this.closedQuote) {
+        this.quoted = true;
+      } else if (character === '"' || this.closedQuote) {
+        throw new Error(`Malformed CSV quoting at line ${this.line}.`);
       } else {
-        field += character;
+        this.field += character;
       }
-    } else if (character === ',') {
-      fields.push(field);
-      field = '';
-      closedQuote = false;
-    } else if (character === '\r' || character === '\n') {
-      if (character === '\r' && text[index + 1] === '\n') index += 1;
-      fields.push(field);
-      if (fields.length !== 1 || fields[0]!.trim() !== '') {
-        yield { fields, record: ++record, startLine, endLine: line };
-      }
-      fields = [];
-      field = '';
-      closedQuote = false;
-      line += 1;
-      startLine = line;
-    } else if (character === '"' && field === '' && !closedQuote) {
-      quoted = true;
-    } else if (character === '"' || closedQuote) {
-      throw new Error(`Malformed CSV quoting at line ${line}.`);
-    } else {
-      field += character;
     }
   }
-  if (quoted) throw new Error(`Unterminated CSV quote starting at line ${startLine}.`);
-  if (fields.length > 0 || field.trim() !== '' || closedQuote) {
-    fields.push(field);
-    yield { fields, record: ++record, startLine, endLine: line };
+
+  public *finish(): Generator<CsvRecord> {
+    if (this.quoted && !this.quotePending)
+      throw new Error(`Unterminated CSV quote starting at line ${this.startLine}.`);
+    if (this.quotePending) this.closedQuote = true;
+    if (this.fields.length > 0 || this.field.trim() !== '' || this.closedQuote) {
+      this.fields.push(this.field);
+      yield {
+        fields: this.fields,
+        record: ++this.record,
+        startLine: this.startLine,
+        endLine: this.line,
+      };
+    }
   }
 }
 
@@ -437,118 +477,131 @@ const explainUsage = (rows: InvestigationEvidence[], baseline: string): UsageExp
   });
 };
 
-export class CostInvestigationService {
-  public analyze(
-    inputs: InvestigationInput[],
-    baseline: string,
-    current: string,
-  ): CostInvestigation {
+class InvestigationBuilder {
+  private readonly evidence: InvestigationEvidence[] = [];
+  private readonly warnings: string[] = [];
+  private readonly hashes = new Set<string>();
+  private readonly seenRows = new Set<string>();
+  private readonly sources: CostInvestigation['sources'] = [];
+  private duplicateRows = 0;
+  private selectedCharacters = 0;
+
+  public constructor(
+    private readonly baseline: string,
+    private readonly current: string,
+  ) {
     const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
     if (!monthPattern.test(baseline) || !monthPattern.test(current) || baseline >= current) {
       throw new Error('Use YYYY-MM periods with --baseline earlier than --current.');
     }
-    if (inputs.length === 0) throw new Error('Provide at least one FOCUS CSV input.');
-    if (
-      inputs.reduce((total, input) => total + Buffer.byteLength(input.content), 0) >
-      MAX_INVESTIGATION_BYTES
-    ) {
-      throw new Error('FOCUS inputs exceed the combined 50 MiB offline limit.');
-    }
-    const evidence: InvestigationEvidence[] = [];
-    const warnings: string[] = [];
-    const hashes = new Set<string>();
-    let duplicateRows = 0;
-    const seenRows = new Set<string>();
-    const sources = inputs.map((input, index) => {
-      const id = `source-${index + 1}`;
-      const sha256 = createHash('sha256').update(input.content).digest('hex');
-      if (hashes.has(sha256)) throw new Error(`Duplicate input file: ${input.name}.`);
-      hashes.add(sha256);
-      let rowCount = 0;
-      let selectedRowCount = 0;
-      try {
-        const records = csvRecords(input.content);
-        const header = records.next().value as CsvRecord | undefined;
-        if (!header) throw new Error('CSV is empty.');
-        const columns = header.fields.map((field) => field.trim());
-        if (new Set(columns).size !== columns.length)
-          throw new Error('Duplicate CSV column names.');
-        const missing = REQUIRED_COLUMNS.filter((column) => !columns.includes(column));
-        if (missing.length > 0) {
-          throw new Error(
-            `Missing FOCUS columns: ${missing.join(', ')}. Use a comma-separated CSV.`,
-          );
-        }
-        for (const record of records) {
-          try {
-            if (record.fields.length !== columns.length) {
-              throw new Error(
-                `Expected ${columns.length} columns, received ${record.fields.length}.`,
-              );
-            }
-            const values = new Map(columns.map((column, i) => [column, record.fields[i]!.trim()]));
-            const get = (column: string): string => values.get(column) ?? '';
-            const billingPeriodStart = parseDate(get('BillingPeriodStart'), 'BillingPeriodStart');
-            const billingPeriodEnd = parseDate(get('BillingPeriodEnd'), 'BillingPeriodEnd');
-            if (billingPeriodEnd <= billingPeriodStart) {
-              throw new Error('BillingPeriodEnd must be after BillingPeriodStart.');
-            }
-            const currency = get('BillingCurrency');
-            if (!/^[A-Z]{3}$/.test(currency))
-              throw new Error('BillingCurrency must be a 3-letter uppercase code.');
-            const billedCost = amountText(parseAmount(get('BilledCost')));
-            if (!get('ServiceName') || !get('ChargeCategory')) {
-              throw new Error('ServiceName and ChargeCategory must not be empty.');
-            }
-            rowCount += 1;
-            const period = billingPeriodStart.slice(0, 7);
-            if (period !== baseline && period !== current) continue;
-            const fingerprint = createHash('sha256')
-              .update(
-                JSON.stringify([...values].sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))),
-              )
-              .digest('hex');
-            if (seenRows.has(fingerprint)) duplicateRows += 1;
-            seenRows.add(fingerprint);
-            selectedRowCount += 1;
-            evidence.push({
-              id: `${id}-record-${record.record}`,
-              sourceId: id,
-              record: record.record,
-              startLine: record.startLine,
-              endLine: record.endLine,
-              period,
-              billingPeriodStart,
-              billingPeriodEnd,
-              currency,
-              billedCost,
-              providerName: get('ProviderName'),
-              billingAccountId: get('BillingAccountId'),
-              subAccountId: get('SubAccountId'),
-              resourceId: get('ResourceId'),
-              resourceName: get('ResourceName'),
-              serviceName: get('ServiceName'),
-              chargeCategory: get('ChargeCategory'),
-              chargeClass: get('ChargeClass'),
-              skuId: get('SkuId'),
-              meterId: get('x_SkuMeterId'),
-              regionId: get('RegionId'),
-              pricingCategory: get('PricingCategory'),
-              commitmentDiscountId: get('CommitmentDiscountId'),
-              pricingQuantity: get('PricingQuantity'),
-              pricingUnit: get('PricingUnit'),
-            });
-          } catch (error: unknown) {
+  }
+
+  public source(name: string): {
+    accept: (record: CsvRecord) => void;
+    finish: (sha256: string) => void;
+  } {
+    const id = `source-${this.sources.length + 1}`;
+    let columns: string[] | undefined;
+    let rowCount = 0;
+    let selectedRowCount = 0;
+    return {
+      accept: (record): void => {
+        if (!columns) {
+          const headerColumns = record.fields.map((field) => field.trim());
+          columns = headerColumns;
+          if (new Set(headerColumns).size !== headerColumns.length)
+            throw new Error('Duplicate CSV column names.');
+          const missing = REQUIRED_COLUMNS.filter((column) => !headerColumns.includes(column));
+          if (missing.length > 0) {
             throw new Error(
-              `Lines ${record.startLine}-${record.endLine}: ${error instanceof Error ? error.message : 'Invalid row'}`,
+              `Missing FOCUS columns: ${missing.join(', ')}. Use a comma-separated CSV.`,
             );
           }
+          return;
         }
-      } catch (error: unknown) {
-        throw new Error(`${input.name}: ${error instanceof Error ? error.message : 'Invalid CSV'}`);
-      }
-      return { id, name: input.name, sha256, rowCount, selectedRowCount };
-    });
+        try {
+          if (record.fields.length !== columns.length) {
+            throw new Error(
+              `Expected ${columns.length} columns, received ${record.fields.length}.`,
+            );
+          }
+          const values = new Map(columns.map((column, i) => [column, record.fields[i]!.trim()]));
+          const get = (column: string): string => values.get(column) ?? '';
+          const billingPeriodStart = parseDate(get('BillingPeriodStart'), 'BillingPeriodStart');
+          const billingPeriodEnd = parseDate(get('BillingPeriodEnd'), 'BillingPeriodEnd');
+          if (billingPeriodEnd <= billingPeriodStart) {
+            throw new Error('BillingPeriodEnd must be after BillingPeriodStart.');
+          }
+          const currency = get('BillingCurrency');
+          if (!/^[A-Z]{3}$/.test(currency))
+            throw new Error('BillingCurrency must be a 3-letter uppercase code.');
+          const billedCost = amountText(parseAmount(get('BilledCost')));
+          if (!get('ServiceName') || !get('ChargeCategory')) {
+            throw new Error('ServiceName and ChargeCategory must not be empty.');
+          }
+          rowCount += 1;
+          const period = billingPeriodStart.slice(0, 7);
+          if (period !== this.baseline && period !== this.current) return;
+          if (this.evidence.length >= MAX_SELECTED_ROWS) {
+            throw new Error(
+              `Selected rows exceed the ${MAX_SELECTED_ROWS.toLocaleString('en-US')} row in-memory evidence limit.`,
+            );
+          }
+          this.selectedCharacters += record.fields.reduce((sum, field) => sum + field.length, 0);
+          if (this.selectedCharacters > MAX_SELECTED_CHARACTERS) {
+            throw new Error('Selected rows exceed the 64 Mi character in-memory evidence limit.');
+          }
+          const fingerprint = createHash('sha256')
+            .update(JSON.stringify([...values].sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))))
+            .digest('hex');
+          if (this.seenRows.has(fingerprint)) this.duplicateRows += 1;
+          this.seenRows.add(fingerprint);
+          selectedRowCount += 1;
+          this.evidence.push({
+            id: `${id}-record-${record.record}`,
+            sourceId: id,
+            record: record.record,
+            startLine: record.startLine,
+            endLine: record.endLine,
+            period,
+            billingPeriodStart,
+            billingPeriodEnd,
+            currency,
+            billedCost,
+            providerName: get('ProviderName'),
+            billingAccountId: get('BillingAccountId'),
+            subAccountId: get('SubAccountId'),
+            resourceId: get('ResourceId'),
+            resourceName: get('ResourceName'),
+            serviceName: get('ServiceName'),
+            chargeCategory: get('ChargeCategory'),
+            chargeClass: get('ChargeClass'),
+            skuId: get('SkuId'),
+            meterId: get('x_SkuMeterId'),
+            regionId: get('RegionId'),
+            pricingCategory: get('PricingCategory'),
+            commitmentDiscountId: get('CommitmentDiscountId'),
+            pricingQuantity: get('PricingQuantity'),
+            pricingUnit: get('PricingUnit'),
+          });
+        } catch (error: unknown) {
+          throw new Error(
+            `Lines ${record.startLine}-${record.endLine}: ${error instanceof Error ? error.message : 'Invalid row'}`,
+          );
+        }
+      },
+      finish: (sha256): void => {
+        if (!columns) throw new Error('CSV is empty.');
+        if (this.hashes.has(sha256)) throw new Error(`Duplicate input file: ${name}.`);
+        this.hashes.add(sha256);
+        this.sources.push({ id, name, sha256, rowCount, selectedRowCount });
+      },
+    };
+  }
+
+  public finish(): CostInvestigation {
+    const { baseline, current, evidence, warnings, sources, duplicateRows } = this;
+    if (sources.length === 0) throw new Error('Provide at least one FOCUS CSV input.');
     for (const period of [baseline, current]) {
       if (!evidence.some((row) => row.period === period)) {
         throw new Error(`No rows for billing period ${period}; provide exports for both periods.`);
@@ -650,5 +703,63 @@ export class CostInvestigationService {
         'Atribui a variação às cobranças observadas; não infere causa técnica, mudança de tarifa, câmbio ou compromissos sem evidência adicional. A ponte quantidade/custo unitário é aritmética, não prova causalidade.',
       ],
     };
+  }
+}
+
+export class CostInvestigationService {
+  public analyze(
+    inputs: InvestigationInput[],
+    baseline: string,
+    current: string,
+  ): CostInvestigation {
+    const builder = new InvestigationBuilder(baseline, current);
+    for (const input of inputs) {
+      const source = builder.source(input.name);
+      const parser = new CsvParser();
+      try {
+        for (const record of parser.write(input.content)) source.accept(record);
+        for (const record of parser.finish()) source.accept(record);
+        source.finish(createHash('sha256').update(input.content).digest('hex'));
+      } catch (error: unknown) {
+        throw new Error(`${input.name}: ${error instanceof Error ? error.message : 'Invalid CSV'}`);
+      }
+    }
+    return builder.finish();
+  }
+
+  public async analyzeFiles(
+    inputs: string[],
+    baseline: string,
+    current: string,
+  ): Promise<CostInvestigation> {
+    const builder = new InvestigationBuilder(baseline, current);
+    for (const input of inputs) {
+      const name = path.basename(input);
+      const source = builder.source(name);
+      const parser = new CsvParser();
+      const hash = createHash('sha256');
+      const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+      try {
+        const handle = await open(input, 'r');
+        try {
+          if (!(await handle.stat()).isFile()) throw new Error('expected a regular CSV file.');
+          for await (const chunk of handle.createReadStream({ autoClose: false })) {
+            const bytes = chunk as Buffer;
+            hash.update(bytes);
+            for (const record of parser.write(decoder.decode(bytes, { stream: true }))) {
+              source.accept(record);
+            }
+          }
+          for (const record of parser.write(decoder.decode())) source.accept(record);
+          for (const record of parser.finish()) source.accept(record);
+          source.finish(hash.digest('hex'));
+        } finally {
+          await handle.close();
+        }
+      } catch (error: unknown) {
+        throw new Error(`${name}: ${error instanceof Error ? error.message : 'Invalid CSV'}`);
+      }
+    }
+    return builder.finish();
   }
 }
