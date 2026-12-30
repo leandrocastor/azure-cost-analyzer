@@ -706,6 +706,97 @@ describe('CLI command classes', () => {
     unlinkSync(baseline);
   });
 
+  it('does not compare different subscription scopes, even when both reports exist', async () => {
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    writeFileSync(previousReportPath, readFileSync(reportOutputPath, 'utf8'), 'utf8');
+    unlinkSync(reportOutputPath);
+    await ExportCommand.run([
+      '--output', reportOutputPath, '--subscription', 'sub-b', '--compare', previousReportPath, '--no-remediation',
+    ]);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as {
+      diff: unknown; inaction: unknown; savingsRealization: unknown; warnings: string[];
+    };
+    expect(data.diff).toBeNull();
+    expect(data.inaction).toBeNull();
+    expect(data.savingsRealization).toBeNull();
+    expect(data.warnings.join(' ')).toContain('assinaturas selecionadas diferem');
+  });
+
+  it('does not compare reports when detector coverage is incomplete', async () => {
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    writeFileSync(previousReportPath, readFileSync(reportOutputPath, 'utf8'), 'utf8');
+    unlinkSync(reportOutputPath);
+    resourceDetectorMock.getDetectionWarnings.mockReturnValue(['detector indisponível']);
+    await ExportCommand.run([
+      '--output', reportOutputPath, '--subscription', 'sub-a', '--compare', previousReportPath, '--no-remediation',
+    ]);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { diff: unknown; warnings: string[] };
+    expect(data.diff).toBeNull();
+    expect(data.warnings.join(' ')).toContain('consultas de custo e detecção completas');
+  });
+
+  it('does not compare when one selected subscription has no cost summary', async () => {
+    await ExportCommand.run(['--output', reportOutputPath, '--no-remediation']);
+    writeFileSync(previousReportPath, readFileSync(reportOutputPath, 'utf8'), 'utf8');
+    unlinkSync(reportOutputPath);
+    costAnalyzerMock.queryCosts
+      .mockResolvedValueOnce(mockCostSummary)
+      .mockRejectedValueOnce(new Error('Cost Management unavailable'));
+    await ExportCommand.run([
+      '--output', reportOutputPath, '--compare', previousReportPath, '--no-remediation',
+    ]);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as {
+      comparisonScope: { costQueriesComplete: boolean }; diff: unknown; inaction: unknown; warnings: string[];
+    };
+    expect(data.comparisonScope.costQueriesComplete).toBe(false);
+    expect(data.diff).toBeNull();
+    expect(data.inaction).toBeNull();
+    expect(data.warnings.join(' ')).toContain('consultas de custo e detecção completas');
+  });
+
+  it('does not compare a legacy report that lacks subscription coverage evidence', async () => {
+    writeFileSync(previousReportPath, generateStaticReport({
+      generatedAt: '2026-06-15T12:00:00.000Z',
+      subscriptionId: 'sub-a',
+      costs: mockCostSummary,
+      idleResources: mockIdleResources,
+      recommendations: [],
+    }));
+    await ExportCommand.run([
+      '--output', reportOutputPath, '--subscription', 'sub-a', '--compare', previousReportPath, '--no-remediation',
+    ]);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as {
+      diff: unknown; inaction: unknown; savingsRealization: unknown; warnings: string[];
+    };
+    expect(data.diff).toBeNull();
+    expect(data.inaction).toBeNull();
+    expect(data.savingsRealization).toBeNull();
+    expect(data.warnings.join(' ')).toContain('sem metadados de assinaturas');
+  });
+
+  it('does not compare reports with different billing currencies', async () => {
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    writeFileSync(previousReportPath, readFileSync(reportOutputPath, 'utf8'), 'utf8');
+    unlinkSync(reportOutputPath);
+    costAnalyzerMock.queryCosts.mockResolvedValue({ ...mockCostSummary, currency: 'BRL' });
+    await ExportCommand.run([
+      '--output', reportOutputPath, '--subscription', 'sub-a', '--compare', previousReportPath, '--no-remediation',
+    ]);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { diff: unknown; warnings: string[] };
+    expect(data.diff).toBeNull();
+    expect(data.warnings.join(' ')).toContain('moedas diferentes');
+  });
+
   it('degrades to a warning when the comparison baseline cannot be read', async () => {
     const warnSpy = vi.spyOn(ExportCommand.prototype, 'warn').mockImplementation(((message: string) => message) as never);
 
@@ -757,6 +848,9 @@ describe('CLI command classes', () => {
       generateStaticReport({
         generatedAt: '2026-06-15T12:00:00.000Z',
         subscriptionId: 'sub-a',
+        comparisonScope: {
+          subscriptionIds: ['sub-a'], costQueriesComplete: true, detectorCoverageComplete: true,
+        },
         costs: mockCostSummary,
         idleResources: [previousFinding],
         recommendations: [],

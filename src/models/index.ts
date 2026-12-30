@@ -308,6 +308,12 @@ export const OwnershipReportSchema = z.object({
   inspectedTagKeys: z.array(z.string()),
 });
 
+export const ComparisonScopeSchema = z.object({
+  subscriptionIds: z.array(z.string().trim().min(1)).min(1),
+  costQueriesComplete: z.boolean(),
+  detectorCoverageComplete: z.boolean(),
+});
+
 /**
  * Difference of a single bucket (service, resource group, ...) between two runs.
  */
@@ -786,6 +792,7 @@ export type OwnerWaste = z.infer<typeof OwnerWasteSchema>;
 export type OwnershipReport = z.infer<typeof OwnershipReportSchema>;
 export type CostDelta = z.infer<typeof CostDeltaSchema>;
 export type CostDiff = z.infer<typeof CostDiffSchema>;
+export type ComparisonScope = z.infer<typeof ComparisonScopeSchema>;
 export type ExecutiveSummary = z.infer<typeof ExecutiveSummarySchema>;
 export type WafCheck = z.infer<typeof WafCheckSchema>;
 export type WafScorecard = z.infer<typeof WafScorecardSchema>;

@@ -271,6 +271,8 @@ cost-analyzer export --period 3 --output ./report-september.html --compare ./rep
 
 The report shows the total variation, the largest movements by service and resource group, and findings that appeared or were not observed again. Absence does not prove resolution.
 
+Comparison requires both reports to record the same selected subscriptions, matching currencies, and complete cost queries and detection. Older reports without these scope metadata cannot be compared; generate a new baseline. Coverage refers to selected subscriptions, not the entire tenant. Query windows may overlap, differ in length, or include an open month: the difference between totals is not necessarily a monthly trend or proof of causality. Percentages are omitted for nonpositive baselines or negative later costs.
+
 The **FinOps Value Ledger** compares costs for fully queried, closed months for findings not observed again. It requires a nonnegative cost row for every billing unit in both periods; a missing row does not prove zero cost. Older reports without the new per-unit evidence remain unmeasured even when the month was covered. An observed reduction proves neither resolution nor causation. The report waits seven days after month-end; keep `--period 3` to cover these months. This check queries per-resource Cost Management data only for subscriptions with previously flagged resources that already have cost evidence, and may consume additional QPUs.
 
 #### Waste by owner

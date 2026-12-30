@@ -454,6 +454,11 @@ export default class ExportCommand extends Command {
         analyzedSubscriptions.length === 1 && analyzedSubscriptions[0]
           ? analyzedSubscriptions[0].id
           : `${analyzedSubscriptions.length} subscriptions: ${analyzedSubscriptions.map((subscription) => subscription.displayName).join(', ')}`;
+      const comparisonScope = {
+        subscriptionIds: subscriptions.map((subscription) => subscription.id.toLowerCase()).sort(),
+        costQueriesComplete: perSubscriptionCosts.length === subscriptions.length,
+        detectorCoverageComplete,
+      };
 
       const generatedAt = new Date().toISOString();
       const businessOutcomeLedger = businessMetrics
@@ -530,6 +535,7 @@ export default class ExportCommand extends Command {
           diff = new CostDiffService().compare(previousSnapshot, {
             generatedAt,
             subscriptionId: subscriptionLabel,
+            comparisonScope,
             costs,
             idleResources,
           });
@@ -543,11 +549,11 @@ export default class ExportCommand extends Command {
       // Reuses the same baseline as the cost diff: a recommendation that survived
       // from one report to the next is quantified debt, not a fresh suggestion.
       let inaction: InactionCost | undefined;
-      if (previousSnapshot) {
+      if (previousSnapshot && diff) {
         inaction = new InactionCostService().analyze(previousSnapshot, idleResources);
       }
 
-      const savingsRealization = previousSnapshot
+      const savingsRealization = previousSnapshot && diff
         ? new SavingsRealizationService().analyze(
             previousSnapshot,
             idleResources,
@@ -578,6 +584,7 @@ export default class ExportCommand extends Command {
       const html = generateStaticReport({
         generatedAt,
         subscriptionId: subscriptionLabel,
+        comparisonScope,
         costs,
         idleResources,
         recommendations,
