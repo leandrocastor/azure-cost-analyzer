@@ -541,6 +541,7 @@ describe('ResourceDetectorService', () => {
             name: 'vm-c',
             location: 'brazilsouth',
             hardwareProfile: { vmSize: 'Standard_D2s_v3' },
+            storageProfile: { osDisk: { osType: 'Linux' } },
           },
         ]),
       );
@@ -551,6 +552,68 @@ describe('ResourceDetectorService', () => {
       // VMs have no sku field, so reading sku.name labelled every VM "standard"
       // and no meter ever matched.
       expect(String(priceFetchMock.mock.calls[0]?.[0])).toContain('Standard_D2s_v3');
+    });
+
+    it('uses separate Windows and Linux product prices for VMs with the same size', async () => {
+      const base = {
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm',
+        location: 'eastus', hardwareProfile: { vmSize: 'Standard_D2s_v3' },
+      };
+      vmListAllMock.mockReturnValue(iterable([
+        { ...base, name: 'windows', priority: 'Regular', storageProfile: { osDisk: { osType: 'Windows' } } },
+        { ...base, name: 'linux', properties: { storageProfile: { osDisk: { osType: 'Linux' } } } },
+      ]));
+      metricsListMock.mockResolvedValue(series('Percentage CPU', 1));
+      const meter = { currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3', armRegionName: 'eastus', armSkuName: 'Standard_D2s_v3' };
+      priceFetchMock.mockResolvedValue({
+        ok: true,
+        json: async () => ({ Items: [
+          { ...meter, retailPrice: 0.1, productName: 'Virtual Machines DSv3 Series' },
+          { ...meter, retailPrice: 0.2, productName: 'Virtual Machines DSv3 Series Windows' },
+        ] }),
+      });
+
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectIdleVMs();
+      expect(items.map((item) => item.estimatedMonthlySavings)).toEqual([146, 73]);
+      expect(items.map((item) => item.evidence?.savingsBasis)).toEqual(['retail-price', 'retail-price']);
+      expect(items[0]?.evidence?.savingsBasisDetail).toContain('Virtual Machines DSv3 Series Windows');
+      expect(items[1]?.evidence?.savingsBasisDetail).toContain('Virtual Machines DSv3 Series');
+      expect(priceFetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['missing OS', { storageProfile: {} }],
+      ['unknown OS', { storageProfile: { osDisk: { osType: 'Other' } } }],
+      ['missing size', { hardwareProfile: {} }],
+      ['empty size', { hardwareProfile: { vmSize: ' ' } }],
+      ['spot priority', { priority: 'Spot' }],
+      ['low priority', { priority: 'Low' }],
+      ['hybrid license', { licenseType: 'Windows_Server' }],
+    ])('uses the heuristic when VM pricing has %s', async (_label, overrides) => {
+      vmListAllMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm',
+        name: 'vm', location: 'eastus', hardwareProfile: { vmSize: 'Standard_D2s_v3' },
+        storageProfile: { osDisk: { osType: 'Windows' } }, ...overrides,
+      }]));
+      metricsListMock.mockResolvedValue(series('Percentage CPU', 1));
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectIdleVMs();
+      expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
+      expect(priceFetchMock).not.toHaveBeenCalled();
+    });
+
+    it('does not use a Linux meter when a Windows meter is unavailable', async () => {
+      vmListAllMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/virtualMachines/vm',
+        name: 'vm', location: 'eastus', hardwareProfile: { vmSize: 'Standard_D2s_v3' },
+        storageProfile: { osDisk: { osType: 'Windows' } },
+      }]));
+      metricsListMock.mockResolvedValue(series('Percentage CPU', 1));
+      priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({ Items: [{
+        retailPrice: 0.1, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3',
+        armRegionName: 'eastus', armSkuName: 'Standard_D2s_v3', productName: 'Virtual Machines DSv3 Series',
+      }] }) });
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectIdleVMs();
+      expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
     });
 
     it('keeps a public IP that is consumed by a NAT gateway', async () => {
