@@ -47,13 +47,13 @@ export class CashCaptureService {
         let observedCost: number | undefined;
         if (billingResourceIds.length === 0) {
           blockers.push('Unidade de cobrança não confirmada: consulte o plano, pool ou discos vinculados; não inferimos relações pelo nome.');
-        } else if (baselineMonth && ledger?.coveredMonths?.includes(baselineMonth)) {
+        } else if (baselineMonth && ledger?.completeMonths?.includes(baselineMonth)) {
           const costs = billingResourceIds.map((id) => ledger.resources[id]?.[baselineMonth]);
           if (costs.every((cost) => cost !== undefined && cost >= 0) && ledger.currency === currency) {
             observedCost = costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
           }
         } else if (
-          !ledger && baselineMonth && billed?.coveredMonths?.includes(baselineMonth) &&
+          !ledger && baselineMonth && billed?.observedNonNegativeMonths?.includes(baselineMonth) &&
           billingResourceIds.length === 1 && billingResourceIds[0] === rec.resourceId.toLowerCase()
         ) {
           const cost = billed.monthly[baselineMonth];

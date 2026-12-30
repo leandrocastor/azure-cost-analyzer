@@ -280,9 +280,9 @@ cost-analyzer export --period 3 --output ./relatorio-agosto.html
 cost-analyzer export --period 3 --output ./relatorio-setembro.html --compare ./relatorio-agosto.html
 ```
 
-O relatório passa a exibir a variação total, os maiores movimentos por service e por resource group, além dos recursos ociosos que surgiram ou foram resolvidos.
+O relatório exibe a variação total, os maiores movimentos por service e resource group e os achados que surgiram ou deixaram de ser observados. A ausência de um achado não comprova sua resolução.
 
-Também é exibido o **FinOps Value Ledger**: para cada achado resolvido, compara o custo faturado do recurso entre meses fechados e mostra a redução observada. O comparativo só é considerado conclusivo quando os dois relatórios têm cobertura de custos por recurso para meses distintos; relatórios antigos sem essa evidência aparecem como não mensurados, nunca como economia. Uma redução observada não prova que a recomendação foi sua causa. O relatório espera sete dias após o fechamento do mês para absorver atualizações da fatura; mantenha `--period 3` para cobrir esses meses. Essa verificação consulta o Cost Management por recurso apenas para assinaturas com achados anteriores que já tenham evidência de custo e pode consumir QPU adicional.
+O **FinOps Value Ledger** compara custos entre meses fechados e integralmente consultados para achados não observados novamente. Exige linha de custo não negativo para cada unidade de cobrança nos dois períodos; ausência de linha não comprova custo zero. Relatórios antigos sem a nova evidência por unidade ficam não mensurados, mesmo com cobertura mensal. Uma redução observada não comprova resolução nem causalidade. O relatório espera sete dias após o fechamento do mês; mantenha `--period 3` para cobrir esses meses. Essa verificação consulta o Cost Management por recurso apenas para assinaturas com achados anteriores que já tenham evidência de custo e pode consumir QPU adicional.
 
 #### Desperdício por responsável
 
@@ -379,7 +379,7 @@ O relatório apresenta oito controles heurísticos inspirados no pilar **Cost Op
 
 #### Custo da inação
 
-Quando o relatório é gerado com `--compare`, as recomendações que continuam em aberto deixam de ser sugestões e passam a ser dívida quantificada: "este disco está ocioso há 90 dias e já custou R$ 524,79". O relatório mostra também quantas recomendações foram resolvidas no período e a projeção de desperdício para 12 meses caso nada mude.
+Com `--compare`, recomendações observadas novamente recebem uma estimativa retrospectiva e uma projeção para 12 meses. Esses valores não comprovam gasto evitável, e recomendações não observadas novamente não são consideradas resolvidas.
 
 ```bash
 cost-analyzer export --period 1 --output ./relatorio-setembro.html --compare ./relatorio-agosto.html
@@ -517,9 +517,9 @@ npx --yes github:leandrocastor/azure-cost-analyzer export \
   --output "./azure-cost-report.html"
 ```
 
-O painel mostra custo e volume antes/depois, variação de custo por unidade, queda na origem, aumento no destino e redução líquida das unidades declaradas. `appliedMonth` é excluído da comparação: a linha de base é o último mês fechado anterior e a medição usa o mês fechado mais recente posterior. Use IDs de cobrança completos e inclua todas as unidades de origem/destino; o relatório não infere dependências nem custos indiretos. Se cobertura, moeda, volume ou linha de base forem insuficientes, a iniciativa aparece sem conclusão mensurável. Uma melhora posterior é evidência observacional — sazonalidade e outras mudanças podem influenciar — e não prova causalidade nem redução garantida do pagamento.
+O painel mostra custo e volume antes/depois, variação de custo por unidade, queda na origem, aumento no destino e redução líquida das unidades declaradas. `appliedMonth` é excluído da comparação: a linha de base é o último mês fechado anterior e a medição usa o mês fechado mais recente posterior. Use IDs de cobrança completos e inclua todas as unidades de origem/destino; o relatório não infere dependências nem custos indiretos. É necessária uma linha de custo para cada unidade em cada mês comparado; sem linha, mesmo para recurso novo ou encerrado, a comparação fica inconclusiva. Se cobertura, moeda, volume ou linha de base forem insuficientes, a iniciativa aparece sem conclusão mensurável. Uma melhora posterior é evidência observacional — sazonalidade e outras mudanças podem influenciar — e não prova causalidade nem redução garantida do pagamento.
 
-O painel também inclui **Integridade da Evidência**: contagens explícitas de iniciativas comparáveis e inconclusivas, estados das métricas de negócio e cobertura mensal de Cost Management por assinatura. Abra o detalhamento para identificar qual período ou escopo está faltando. As contagens são evidências disponíveis, não uma nota de confiança; “mês coberto” confirma a consulta ao escopo, não que um recurso teve cobrança.
+O painel também inclui **Integridade da Evidência**: contagens explícitas de iniciativas comparáveis e inconclusivas, estados das métricas de negócio e cobertura mensal de Cost Management por assinatura. Abra o detalhamento para identificar qual período ou escopo está faltando. As contagens são evidências disponíveis, não uma nota de confiança; “mês coberto” confirma a consulta integral ao escopo e mês encerrado, não que um recurso teve cobrança.
 
 #### FinOps Maturity Score
 

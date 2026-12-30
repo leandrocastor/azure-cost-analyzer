@@ -65,6 +65,34 @@ describe('CostReconciliationService', () => {
     expect(service.reconcile([idle], data).idleResources[0]?.evidence?.savingsBasis).not.toBe('observed-cost');
   });
 
+  it('records only months with observed costs for every billing unit', () => {
+    const idle = buildIdle();
+    idle.resource.billingResourceIds = ['disk-a', 'disk-b'];
+    const data: ResourceCostLedger = {
+      currency: 'BRL', months: ['2026-07', '2026-08', '2026-09'], completeMonths: ['2026-09'],
+      resources: {
+        'disk-a': { '2026-07': 50, '2026-08': -5, '2026-09': 20 },
+        'disk-b': { '2026-08': 10, '2026-09': 30 },
+      },
+    };
+    const billed = service.reconcile([idle], data).idleResources[0]?.evidence?.billed;
+    expect(billed?.monthly).toEqual({ '2026-08': 5, '2026-09': 50 });
+    expect(billed?.observedNonNegativeMonths).toEqual(['2026-09']);
+  });
+
+  it('does not cap an estimate when a billing unit lacks a cost in the latest month', () => {
+    const idle = buildIdle();
+    idle.resource.billingResourceIds = ['disk-a', 'disk-b'];
+    const data: ResourceCostLedger = {
+      currency: 'BRL', months: ['2026-08', '2026-09'], completeMonths: ['2026-09'],
+      resources: { 'disk-a': { '2026-09': 20 }, 'disk-b': { '2026-08': 30 } },
+    };
+    const result = service.reconcile([idle], data).idleResources[0]!;
+    expect(result.estimatedMonthlySavings).toBe(120);
+    expect(result.evidence?.billed).toBeUndefined();
+    expect(result.evidence?.caveat).toContain('Faltam custos observados');
+  });
+
   it('does not infer free resources from missing historical charges', () => {
     const idle = buildIdle();
     const ledger = ledgerFor(idle.resource.id, { '2026-06': 0, '2026-07': 0 }, ['2026-06', '2026-07']);

@@ -500,6 +500,7 @@ describe('CLI command classes', () => {
       currency: 'USD',
       months: [baselineMonth, settledMonth],
       coveredMonths: [baselineMonth, settledMonth],
+      completeMonths: [baselineMonth, settledMonth],
       resources: {
         [sourceId.toLowerCase()]: { [baselineMonth]: 200, [settledMonth]: 0 },
         [destinationId.toLowerCase()]: { [baselineMonth]: 0, [settledMonth]: 100 },
@@ -704,6 +705,7 @@ describe('CLI command classes', () => {
           observedTotal: 100,
           currency: 'USD',
           monthly: { '2026-05': 100 },
+          observedNonNegativeMonths: ['2026-05'],
           lastMonthWithCost: '2026-05',
           latestMonth: '2026-06',
           billingStopped: false,

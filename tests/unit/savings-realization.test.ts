@@ -1,6 +1,12 @@
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { generateStaticReport } from '@/dashboard/report';
 import type { IdleResource } from '@/models';
 import type { ResourceCostLedger } from '@/services/cost-analyzer';
-import type { ReportSnapshot } from '@/services/cost-diff';
+import { CostDiffService, type ReportSnapshot } from '@/services/cost-diff';
+import { CostReconciliationService } from '@/services/cost-reconciliation';
 import { SavingsRealizationService } from '@/services/savings-realization';
 import { mockCostSummary, mockIdleResources } from '../fixtures/mock-data';
 
@@ -21,6 +27,7 @@ const previousFinding = (overrides: Partial<IdleResource> = {}): IdleResource =>
       observedTotal: 100,
       currency: 'BRL',
       monthly: { '2026-05': 100 },
+      observedNonNegativeMonths: ['2026-05'],
       lastMonthWithCost: '2026-05',
       latestMonth: '2026-06',
       billingStopped: false,
@@ -45,6 +52,7 @@ const ledger = (
   currency,
   months: Object.keys(monthly),
   coveredMonths: months,
+  completeMonths: months,
   resources: { [resourceId.toLowerCase()]: monthly },
 });
 
@@ -70,10 +78,29 @@ describe('SavingsRealizationService', () => {
       currentCost: 20,
       monthlyReduction: 80,
     });
-    expect(result.summary).toContain('não prova');
+    expect(result.summary).toContain('não comprova resolução');
   });
 
-  it('treats a missing current resource charge as zero only when the month is covered', () => {
+  it('preserves new baseline evidence through a saved report and compares observed costs', async () => {
+    const baseline = ledger({ '2026-05': 100 }, ['2026-05']);
+    const finding = new CostReconciliationService().reconcile([previousFinding()], baseline).idleResources[0]!;
+    const directory = await mkdtemp(path.join(tmpdir(), 'aca-billing-evidence-'));
+    const file = path.join(directory, 'report.html');
+    try {
+      await writeFile(file, generateStaticReport({
+        ...previousSnapshot(finding), recommendations: [],
+      }));
+      const previous = await new CostDiffService().loadSnapshot(file);
+      const result = service.analyze(previous, [], currentGeneratedAt,
+        new Map([['sub', ledger({ '2026-07': 20 })]]));
+      expect(result.verifiedMonthlyReductionByCurrency).toEqual({ BRL: 80 });
+    } finally {
+      await unlink(file);
+      await rmdir(directory);
+    }
+  });
+
+  it('does not treat a missing current resource charge as zero even when the month is covered', () => {
     const result = service.analyze(
       previousSnapshot(),
       [],
@@ -82,10 +109,38 @@ describe('SavingsRealizationService', () => {
     );
 
     expect(result.items[0]).toMatchObject({
-      status: 'verified_reduction',
-      currentCost: 0,
-      monthlyReduction: 100,
+      status: 'current_cost_unavailable',
+      monthlyReduction: 0,
     });
+    expect(result.items[0]?.currentCost).toBeUndefined();
+    expect(result.verifiedMonthlyReductionByCurrency).toEqual({});
+  });
+
+  it('accepts an explicitly observed zero as a comparable current cost', () => {
+    const result = service.analyze(previousSnapshot(), [], currentGeneratedAt,
+      new Map([['sub', ledger({ '2026-07': 0 })]]));
+    expect(result.items[0]).toMatchObject({
+      status: 'verified_reduction', currentCost: 0, monthlyReduction: 100,
+    });
+  });
+
+  it('does not compare legacy baselines whose observed billing-unit provenance is unknown', () => {
+    const finding = previousFinding();
+    delete finding.evidence?.billed?.observedNonNegativeMonths;
+    const result = service.analyze(previousSnapshot(finding), [], currentGeneratedAt,
+      new Map([['sub', ledger({ '2026-07': 20 })]]));
+    expect(result.items[0]?.status).toBe('baseline_unavailable');
+    expect(result.verifiedMonthlyReductionByCurrency).toEqual({});
+  });
+
+  it('requires an observed current value for every billing unit', () => {
+    const finding = previousFinding({
+      resource: { ...previousFinding().resource, billingResourceIds: ['disk-a', 'disk-b'] },
+    });
+    const result = service.analyze(previousSnapshot(finding), [], currentGeneratedAt,
+      new Map([['sub', { ...ledger({}), resources: { 'disk-a': { '2026-07': 20 }, 'disk-b': {} } }]]));
+    expect(result.items[0]?.status).toBe('current_cost_unavailable');
+    expect(result.verifiedMonthlyReductionByCurrency).toEqual({});
   });
 
   it('keeps verified reductions in separate currencies instead of summing them', () => {
@@ -114,6 +169,7 @@ describe('SavingsRealizationService', () => {
             currency: 'USD',
             months: ['2026-07'],
             coveredMonths: ['2026-06', '2026-07', '2026-08'],
+            completeMonths: ['2026-06', '2026-07', '2026-08'],
             resources: { [secondId.toLowerCase()]: { '2026-07': 40 } },
           },
         ],
@@ -144,6 +200,13 @@ describe('SavingsRealizationService', () => {
     );
 
     expect(result.items[0]?.status).toBe('awaiting_period');
+  });
+
+  it('does not compare a settled month that was only partially queried', () => {
+    const partial = { ...ledger({ '2026-07': 20 }), completeMonths: ['2026-06'] };
+    const result = service.analyze(previousSnapshot(), [], currentGeneratedAt, new Map([['sub', partial]]));
+    expect(result.items[0]?.status).toBe('awaiting_period');
+    expect(result.verifiedMonthlyReductionByCurrency).toEqual({});
   });
 
   it('does not infer a zero baseline when the previous report lacks invoice coverage', () => {

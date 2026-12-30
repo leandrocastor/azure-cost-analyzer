@@ -100,9 +100,10 @@ export class CostReconciliationService {
       const billingMonths = billingIds.map((id) => ledger.resources[id]);
       const monthly: Record<string, number> | undefined =
         billingMonths.length > 0 && billingMonths.every((months) => months !== undefined)
-          ? Object.fromEntries(ledger.months.map((month) => [
-              month,
-              billingMonths.reduce((sum, months) => sum + (months?.[month] ?? 0), 0),
+          ? Object.fromEntries(ledger.months
+            .filter((month) => billingMonths.every((months) => months?.[month] !== undefined))
+            .map((month) => [
+              month, billingMonths.reduce((sum, months) => sum + months![month]!, 0),
             ]))
           : undefined;
 
@@ -111,11 +112,24 @@ export class CostReconciliationService {
         continue;
       }
 
+      const observedNonNegativeMonths = Object.keys(monthly).filter((month) =>
+        ledger.completeMonths?.includes(month) &&
+        billingMonths.every((months) => months![month]! >= 0),
+      );
+      if (!observedNonNegativeMonths.includes(latestMonth)) {
+        kept.push(this.markUnverified(
+          idle,
+          'Faltam custos observados não negativos para todas as unidades de cobrança no último mês completo.',
+        ));
+        continue;
+      }
+
       const billed = this.buildBilledCost(
         monthly,
         ledger.currency,
         latestMonth,
         ledger.coveredMonths ?? ledger.months,
+        observedNonNegativeMonths,
       );
       const outcome = this.classify(billed);
 
@@ -145,6 +159,7 @@ export class CostReconciliationService {
     currency: string,
     latestMonth: string,
     coveredMonths: string[],
+    observedNonNegativeMonths: string[],
   ): BilledCost {
     const observedTotal = Object.values(monthly).reduce((total, value) => total + value, 0);
     const monthsWithCost = Object.entries(monthly)
@@ -159,6 +174,7 @@ export class CostReconciliationService {
       observedTotal: Math.max(observedTotal, 0),
       currency,
       monthly,
+      observedNonNegativeMonths,
       ...(lastMonthWithCost ? { lastMonthWithCost } : {}),
       latestMonth,
       billingStopped: monthsWithCost.length > 0 && latestMonthCost < BILLING_NOISE_THRESHOLD,

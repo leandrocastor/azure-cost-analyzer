@@ -305,6 +305,16 @@ describe('generateStaticReport', () => {
           destinationSpendChange: 40,
           netSpendReduction: 60,
           explanation: 'Custo por request diminuiu após a iniciativa; não atribuída causalmente a ela.',
+        }, {
+          initiative: {
+            id: 'missing-billing', appliedMonth: '2026-07', description: 'Fatura incompleta',
+            sourceResourceIds: ['/subscriptions/sub-a/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/old'],
+            destinationResourceIds: [], tagKey: 'app', tagValue: 'api', unit: 'requests',
+          },
+          status: 'billing_unavailable',
+          baselineMonth: '2026-06',
+          observedMonth: '2026-09',
+          explanation: 'Falta linha de custo.',
         }],
       },
     });
@@ -330,6 +340,8 @@ describe('generateStaticReport', () => {
     expect(rendered).toContain('Mês coberto pela consulta');
     expect(rendered).toContain('US$');
     expect(rendered).toContain('requests');
+    expect(rendered).toContain('Cobertura de cobrança incompleta');
+    expect(rendered).not.toContain('NaN');
     expect(rendered).toContain('&lt;/td&gt;&lt;img');
     expect(rendered).not.toContain('<img');
   });
@@ -533,7 +545,7 @@ describe('generateStaticReport — seções de diferenciação', () => {
 
     expect(html).toContain('"verifiedMonthlyReductionByCurrency":{"BRL":80}');
     expect(html).toContain('FinOps Value Ledger');
-    expect(html).toContain('não que a recomendação tenha sido sua causa');
+    expect(html).toContain('Ausência do achado não comprova resolução; redução observada não prova causalidade.');
     expect(html).toContain('id="value-ledger-section" hidden');
   });
 

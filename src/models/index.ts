@@ -125,6 +125,8 @@ export const BilledCostSchema = z.object({
   currency: z.string().min(1),
   /** Cost per calendar month, keyed as YYYY-MM. */
   monthly: z.record(z.string(), costAmount),
+  /** Fully queried closed months with an observed nonnegative cost for every billing unit. */
+  observedNonNegativeMonths: z.array(z.string().regex(/^\d{4}-\d{2}$/)).optional(),
   /** Most recent month, as YYYY-MM, in which the resource was billed above zero. */
   lastMonthWithCost: z.string().optional(),
   /** Latest complete month covered by the cost query, as YYYY-MM. */

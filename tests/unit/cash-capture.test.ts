@@ -18,6 +18,7 @@ const makeIdle = (id = diskId, type = 'Microsoft.Compute/disks', units?: string[
     savingsBasis: 'observed-cost', savingsBasisDetail: 'Fatura.', confidence: 'high',
     billed: {
       observedTotal: 100, currency: 'BRL', monthly: { '2026-09': 100 },
+      observedNonNegativeMonths: ['2026-09'],
       latestMonth: '2026-09', billingStopped: false, coveredMonths: ['2026-09'],
     },
   },
@@ -31,7 +32,7 @@ const rec = (idle: IdleResource, id = 'rec', amount = 80): Recommendation => ({
   },
 });
 const ledger = (resources: Record<string, Record<string, number>>, currency = 'BRL'): ResourceCostLedger => ({
-  currency, months: ['2026-09'], coveredMonths: ['2026-09'], resources,
+  currency, months: ['2026-09'], coveredMonths: ['2026-09'], completeMonths: ['2026-09'], resources,
 });
 const service = new CashCaptureService();
 
@@ -113,11 +114,19 @@ describe('CashCaptureService', () => {
     for (const data of [
       ledger({}),
       ledger({ [diskId.toLowerCase()]: { '2026-09': -10 } }),
-      { ...ledger({ [diskId.toLowerCase()]: { '2026-09': 100 } }), coveredMonths: [] },
+      { ...ledger({ [diskId.toLowerCase()]: { '2026-09': 100 } }), completeMonths: [] },
     ]) {
       const result = service.build([rec(idle)], [idle], date, 'BRL', new Map([['sub', data]]));
       expect(result.conditionalEstimateByCurrency).toEqual({});
     }
+  });
+
+  it('does not use legacy billed evidence without complete-month provenance', () => {
+    const idle = makeIdle();
+    delete idle.evidence?.billed?.observedNonNegativeMonths;
+    const result = service.build([rec(idle)], [idle], date, 'BRL');
+    expect(result.items[0]?.status).toBe('unquantified');
+    expect(result.conditionalEstimateByCurrency).toEqual({});
   });
 
   it('requires a closed month with the seven-day comparison buffer', () => {
