@@ -166,6 +166,10 @@ Copy `.env.example` to `.env` and update the values.
 | `LOG_LEVEL` | No | `info` | `error`, `warn`, `info`, or `debug` |
 | `LOG_FORMAT` | No | `auto` | `auto`, `json`, or `text` |
 | `DASHBOARD_PORT` | No | `3000` | Dashboard server port |
+| `DASHBOARD_HOST` | No | `127.0.0.1` | Bind interface. Remote binding requires HTTP credentials |
+| `DASHBOARD_ALLOWED_HOSTS` | No | `localhost,127.0.0.1,::1` | CSV allowlist of accepted Host headers |
+| `DASHBOARD_USERNAME` | No | - | HTTP basic username. Configure with `DASHBOARD_PASSWORD` |
+| `DASHBOARD_PASSWORD` | No | - | HTTP basic password, at least 16 characters |
 
 ## Usage
 
@@ -207,7 +211,7 @@ cost-analyzer recommend --min-savings 50 --max-risk medium --limit 10
 cost-analyzer dashboard --port 3000 --open
 ```
 
-The server listens only on `127.0.0.1`; it has no authentication and must not be exposed through a proxy. Costs use the billing currency and dashboard estimates use USD prices.
+By default, the server uses `127.0.0.1` and remains local. For remote binding, configure `DASHBOARD_HOST`, `DASHBOARD_ALLOWED_HOSTS`, `DASHBOARD_USERNAME`, and `DASHBOARD_PASSWORD`; the server rejects remote binding without both credentials and protects assets and APIs with HTTP basic. This reduces exposure but does not replace TLS or an authenticated reverse proxy. Costs use the billing currency; estimates use USD prices. Detectors and queries are cached for `CACHE_TTL_MINUTES` to avoid repeated Azure collection.
 
 Dashboard APIs:
 

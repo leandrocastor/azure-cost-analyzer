@@ -15,6 +15,8 @@ describe('config', () => {
     const config = loadConfig({ ...validEnv, AUTH_METHOD: 'cli', AZURE_CLIENT_SECRET: undefined });
     expect(config.CACHE_TTL_MINUTES).toBe(15);
     expect(config.DASHBOARD_PORT).toBe(3000);
+    expect(config.DASHBOARD_HOST).toBe('127.0.0.1');
+    expect(config.DASHBOARD_ALLOWED_HOSTS).toBe('localhost,127.0.0.1,::1');
   });
 
   it('loads successfully without AZURE_SUBSCRIPTION_ID (tenant-wide discovery mode)', () => {
@@ -69,5 +71,25 @@ describe('config', () => {
       AZURE_CLIENT_SECRET: undefined,
     });
     expect(config.AUTH_METHOD).toBe('managed-identity');
+  });
+
+  it('requires dashboard credentials as a pair', () => {
+    expect(() => loadConfig({
+      ...validEnv,
+      DASHBOARD_USERNAME: 'finops',
+      DASHBOARD_PASSWORD: undefined,
+    })).toThrow(ConfigurationError);
+  });
+
+  it('loads remote dashboard credentials and host allowlist', () => {
+    const config = loadConfig({
+      ...validEnv,
+      DASHBOARD_HOST: '0.0.0.0',
+      DASHBOARD_ALLOWED_HOSTS: 'localhost,cost.example.com',
+      DASHBOARD_USERNAME: 'finops',
+      DASHBOARD_PASSWORD: 'a-secure-dashboard-password',
+    });
+    expect(config.DASHBOARD_HOST).toBe('0.0.0.0');
+    expect(config.DASHBOARD_ALLOWED_HOSTS).toBe('localhost,cost.example.com');
   });
 });
