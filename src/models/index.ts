@@ -377,8 +377,8 @@ export const WafCheckSchema = z.object({
 
 export const WafScorecardSchema = z.object({
   /** Overall score from 0 to 100 for the Cost Optimization pillar. */
-  score: z.number().min(0).max(100),
-  grade: z.enum(['A', 'B', 'C', 'D', 'E']),
+  score: z.number().min(0).max(100).nullable(),
+  grade: z.enum(['A', 'B', 'C', 'D', 'E']).nullable(),
   summary: z.string().min(1),
   checks: z.array(WafCheckSchema),
   evaluatedAt: z.string().min(1),
@@ -557,6 +557,7 @@ export const TagCoverageSchema = z.object({
  * A resource group ranked by how much of its estate is missing governance tags.
  */
 export const GovernanceRankingEntrySchema = z.object({
+  subscriptionId: z.string().optional(),
   resourceGroup: z.string().min(1),
   resourceCount: z.number().int().min(0),
   missingAnyTagCount: z.number().int().min(0),

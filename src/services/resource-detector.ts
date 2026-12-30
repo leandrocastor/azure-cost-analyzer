@@ -897,9 +897,8 @@ export class ResourceDetectorService {
   }
 
   /**
-   * Every resource seen during detection, including healthy ones. Governance checks
-   * such as tag coverage must consider the whole estate: measuring only the idle
-   * resources would report a coverage figure for a biased sample.
+   * Resources seen during detection, including healthy ones. This is limited to
+   * supported detectors and may be partial; it is not a full estate inventory.
    */
   public getInventory(): Resource[] {
     return Array.from(this.inventory.values());

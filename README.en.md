@@ -74,7 +74,7 @@ HTML defaults to `azure-cost-investigation.html`; JSON goes to stdout unless `--
 - **Aging & Ownerless Resources**: uses Azure Resource Graph to confirm the real creation date of every resource (never estimated) and flags the ones older than 180 days, with real billed cost and no owner tag — a governance risk even when the resource is not idle
 - **Forgotten Non-Production Environments Detector**: identifies dev/test/staging resources (by name or environment tag) with a confirmed age via Resource Graph and real billed cost, to catch what is not idle but also should not still exist
 - **Cost Anomalies with Root Cause**: on top of flagging a statistically abnormal month, it pinpoints which service or resource group was mostly responsible for the deviation, reusing the same cost breakdown already fetched
-- **Tag Governance Report**: coverage of owner, environment, and cost center tags across the entire inventory, with a ranking of the worst-governed resource groups
+- **Tag Governance Report**: owner, environment, and cost center tag coverage for resources observed by detectors, ranked by subscription and resource group; not a complete inventory
 - **Unit Economics**: real billed cost grouped by application/customer/project (via tags already in use in the environment), shown only when that tagging convention exists
 - **FinOps Maturity Score**: a 0 to 100 score (with fixed, documented weights) summarizing cost optimization, owner tagging, environment/cost-center tagging, and aging/forgotten resource control into a single executive metric
 - **Safe remediation playbooks**: every remediation plan now includes an impact analysis, a success criterion, and a "when not to run" rule, in addition to pre-checks, apply steps, and rollback
@@ -85,7 +85,7 @@ HTML defaults to `azure-cost-investigation.html`; JSON goes to stdout unless `--
 - **Waste by owner** (showback/chargeback): waste attributed through owner/team/cost center tags, with a tag coverage indicator
 - **Savings estimates**: uses Retail Prices API prices where available and identifies heuristic fallbacks
 - **Auditable evidence on every finding**: observation window, number of data points collected, metrics used, price source, and confidence level
-- **Well-Architected Framework scorecard** (Cost Optimization pillar): a 0 to 100 score, an A to E grade, and eight individually assessed controls
+- **Scorecard inspired by the Well-Architected Framework** (Cost Optimization pillar): eight controls, with a score and grade only when all can be assessed
 - **Cost of inaction**: comparing reports provides retrospective estimates and projections, not verified losses or realized savings
 - Local Express dashboard with analysis, coverage warnings, and cost breakdowns
 - Strict TypeScript, Zod validation, Winston logging, Vitest coverage, ESLint, and Prettier
@@ -235,7 +235,7 @@ Without `--subscription`, every enabled subscription visible to the authenticate
 | `--output`, `-o` | Output HTML file path |
 | `--subscription`, `-s` | Restrict the analysis to a single subscription |
 | `--compare`, `-c` | Path to a previous report (HTML or JSON) to diff against |
-| `--owner-tags` | Comma-separated tag keys used to attribute waste to an owner |
+| `--owner-tags` | Comma-separated tag keys used for owner attribution and assessment |
 | `--initiatives` | Optional JSON manifest of applied initiatives; requires `--business-metrics` |
 | `--no-remediation` | Skip the remediation plan and the `apply-remediation.sh` script |
 | `--currency` | Currency used for list price lookups (defaults to the subscription billing currency) |
@@ -362,7 +362,7 @@ The clearest example is **App Service**: scheduling a shutdown outside business 
 
 #### Well-Architected Framework scorecard
 
-The report assigns a 0 to 100 score to the **Cost Optimization** pillar, assessing eight controls: waste ratio, orphaned resources, owner tagging, environment tagging, rightsizing, cost visibility, spend concentration, and recommendation actionability. Controls that cannot be measured in the environment are excluded from the calculation instead of silently lowering the score.
+The report presents eight heuristic controls inspired by the **Cost Optimization** pillar; they do not replace the official Well-Architected Framework assessment. A 0 to 100 score and grade are assigned only when every control has sufficient evidence. Detector failures, incompatible billing periods, or missing evidence leave controls and the score **not evaluated**; an absence of findings alone does not establish coverage or efficiency. JSON uses `null` for unevaluated `score` and `grade`.
 
 #### Cost of inaction
 
@@ -429,7 +429,7 @@ Trend analysis already flagged when a month fell outside the statistical pattern
 
 #### Tag Governance Report
 
-Native Cost Management and Advisor show cost and configuration risk, but never tagging hygiene — a gap that blocks showback, chargeback, and fast incident response. This analysis covers **the entire resource inventory** (not just idle resources) and measures coverage of three governance tags — owner, environment, and cost center — while ranking resource groups by the worst share of resources missing any of these tags.
+This analysis measures owner, environment, and cost-center tags on **resources observed by the detectors**, including non-idle resources. It is not a full subscription inventory: unsupported types and collection failures may be missing. The ranking separates resource groups by subscription; when a subscription cannot be identified, resources are not grouped as if they shared the same scope. `--owner-tags` also configures owner keys for governance and maturity; empty values do not count as populated tags.
 
 #### Unit Economics
 
@@ -509,6 +509,8 @@ The panel also includes **Evidence Integrity**: explicit counts of comparable an
 #### FinOps Maturity Score
 
 A single 0 to 100 score (with an A to E grade) that summarizes, with fixed and documented weights, four dimensions already validated elsewhere in the report — no new number is created, only a transparent weighted average:
+
+If any dimension or WAF control lacks sufficient evidence, maturity is **not evaluated**. The indicator describes only the observed inventory, not the maturity of the entire environment.
 
 | Dimension | Weight | What it measures |
 | --- | --- | --- |

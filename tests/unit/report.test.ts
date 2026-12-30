@@ -74,6 +74,35 @@ describe('generateStaticReport', () => {
     expect(html).toContain('esc(r.title');
   });
 
+  it('renders an unavailable WAF score without presenting it as zero', () => {
+    const html = generateStaticReport({
+      ...baseData,
+      waf: {
+        score: null, grade: null, summary: 'Cobertura parcial', evaluatedAt: baseData.generatedAt,
+        checks: [{
+          id: 'rightsizing', code: 'CO:06', title: 'Capacidade', status: 'not-applicable',
+          evidence: 'Sem dados', impact: 'high', recommendation: 'Verificar', score: 0, weight: 15,
+        }],
+      },
+    });
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    type Stub = { textContent: string; innerHTML: string; hidden: boolean; value: string };
+    const elements = new Map<string, Stub>();
+    const getElementById = (id: string): Stub => {
+      if (!elements.has(id)) elements.set(id, {
+        textContent: id === 'report-data' ? embedded![1]! : '',
+        innerHTML: '', hidden: true, value: id === 'idle-sort' ? 'idleScore-desc' : '',
+      });
+      return elements.get(id)!;
+    };
+    new Script(REPORT_CLIENT_SCRIPT).runInNewContext({ document: { getElementById }, Intl });
+    const rendered = getElementById('waf-body').innerHTML;
+    expect(rendered).toContain('Não avaliada');
+    expect(rendered).toContain('Não avaliado');
+    expect(rendered).not.toContain('0<small>/100');
+    expect(rendered).toContain('Cobertura parcial');
+  });
+
   it('executes the cash-capture renderer with escaped evidence and per-currency amounts', () => {
     const plan = new CashCaptureService().build(
       mockRecommendations, mockIdleResources, baseData.generatedAt, 'BRL',

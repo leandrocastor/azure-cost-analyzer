@@ -77,7 +77,7 @@ O HTML padrão é `azure-cost-investigation.html`; JSON vai para stdout quando `
 - **Recursos Envelhecidos e Sem Dono**: usa o Azure Resource Graph para confirmar a idade real de cada recurso (nunca estimada) e sinaliza os que têm mais de 180 dias, custo faturado real e nenhuma tag de responsável — risco de governança mesmo quando o recurso não está ocioso
 - **Detector de Ambientes Não Produtivos Esquecidos**: identifica recursos de dev/test/homologação/staging (por nome ou tag de ambiente) com idade confirmada via Resource Graph e custo faturado real, para achar o que não é ocioso mas também não deveria mais existir
 - **Anomalias de Custo com Causa Raiz**: além de detectar o mês fora do padrão estatístico, aponta qual serviço ou resource group foi o principal responsável pelo desvio, reaproveitando os mesmos dados de custo já buscados
-- **Relatório de Governança de Tags**: cobertura de tags de responsável, ambiente e centro de custo em todo o inventário, com ranking dos resource groups pior governados
+- **Relatório de Governança de Tags**: cobertura de tags de responsável, ambiente e centro de custo nos recursos observados pelos detectores, com ranking por assinatura e resource group; não é inventário completo
 - **Unit Economics**: custo faturado real agrupado por aplicação/cliente/projeto (via tags já em uso no ambiente), aparecendo apenas quando essa convenção de tags existe
 - **FinOps Maturity Score**: nota de 0 a 100 (com pesos fixos e documentados) que resume otimização de custos, tagging de responsável, tagging de ambiente/centro de custo e controle de recursos envelhecidos/esquecidos em um único indicador executivo
 - **Playbooks seguros de remediação**: cada plano de remediação inclui análise de impacto, critério de sucesso e quando não executar a ação, além de pré-checagem, aplicação e rollback
@@ -88,7 +88,7 @@ O HTML padrão é `azure-cost-investigation.html`; JSON vai para stdout quando `
 - **Desperdício por responsável** (showback/chargeback): atribuição do desperdício via tags de owner/team/cost center, com indicador de cobertura de tags
 - **Estimativas de economia**: usa preços da Retail Prices API quando disponíveis e indica quando recorre a valores heurísticos
 - **Evidência auditável em cada achado**: janela de observação, número de pontos coletados, métricas usadas, origem do preço e nível de confiança
-- **Scorecard do Well-Architected Framework** (pilar Cost Optimization): nota de 0 a 100, conceito de A a E e oito controles avaliados individualmente
+- **Scorecard inspirado no Well-Architected Framework** (pilar Cost Optimization): oito controles; nota e conceito somente quando todos podem ser avaliados
 - **Custo da inação**: ao comparar relatórios, apresenta estimativas retrospectivas e projeções, não perdas comprovadas ou economia realizada
 - Dashboard local em Express com análise, alertas de cobertura e detalhamento de custos
 - TypeScript estrito, validação com Zod, logging com Winston, cobertura com Vitest, ESLint e Prettier
@@ -238,7 +238,7 @@ Sem `--subscription`, todas as assinaturas habilitadas visíveis à identidade a
 | `--output`, `-o` | Caminho do arquivo HTML de saída |
 | `--subscription`, `-s` | Restringe a análise a uma única assinatura |
 | `--compare`, `-c` | Caminho de um relatório anterior (HTML ou JSON) para gerar o comparativo |
-| `--owner-tags` | Tags usadas para atribuir o desperdício a um responsável, separadas por vírgula |
+| `--owner-tags` | Tags usadas para atribuição e avaliação de responsável, separadas por vírgula |
 | `--initiatives` | Manifesto JSON opcional de iniciativas aplicadas; exige `--business-metrics` |
 | `--no-remediation` | Não gera o plano de remediação nem o script `apply-remediation.sh` |
 | `--currency` | Moeda usada na consulta de preços de lista (padrão: a moeda de faturamento da assinatura) |
@@ -373,7 +373,7 @@ O exemplo mais importante é o **App Service**: agendar o desligamento fora do h
 
 #### Scorecard do Well-Architected Framework
 
-O relatório atribui uma nota de 0 a 100 ao pilar **Cost Optimization**, avaliando oito controles: proporção de desperdício, recursos órfãos, tags de responsável, tags de ambiente, rightsizing, visibilidade de custos, concentração de gasto e acionabilidade das recomendações. Controles que não podem ser medidos no ambiente são excluídos do cálculo em vez de baixarem a nota silenciosamente.
+O relatório apresenta oito controles heurísticos inspirados no pilar **Cost Optimization**; não substituem a avaliação oficial do Well-Architected Framework. A nota de 0 a 100 e o conceito só são atribuídos quando todos os controles têm evidências suficientes. Falhas de detecção, mês incompatível ou ausência de evidências deixam controles e nota como **não avaliados**; ausência de achados, por si só, não comprova cobertura nem eficiência. O JSON usa `null` para `score` e `grade` não avaliados.
 
 #### Custo da inação
 
@@ -440,7 +440,7 @@ A análise de tendência já apontava quando um mês fugia do padrão estatísti
 
 #### Relatório de Governança de Tags
 
-O Cost Management e o Advisor nativos mostram custo e risco de configuração, mas nunca higiene de tags — uma lacuna que impede showback, chargeback e resposta rápida a incidentes. Esta análise cobre **todo o inventário de recursos** (não apenas os ociosos) e mede a cobertura de três tags de governança — responsável (`owner`), ambiente (`environment`) e centro de custo (`costCenter`) — além de rankear os resource groups com a pior proporção de recursos sem alguma dessas tags.
+Esta análise mede tags de responsável, ambiente e centro de custo nos **recursos observados pelos detectores**, incluindo recursos não ociosos. Não é um inventário completo da assinatura: tipos não suportados e falhas de coleta podem ficar de fora. O ranking separa resource groups por assinatura; quando a assinatura não pode ser identificada, os recursos não são agrupados como se pertencessem ao mesmo escopo. `--owner-tags` configura as chaves de responsável também para governança e maturidade; valores vazios não contam como tags preenchidas.
 
 #### Unit Economics
 
@@ -520,6 +520,8 @@ O painel também inclui **Integridade da Evidência**: contagens explícitas de 
 #### FinOps Maturity Score
 
 Uma nota única de 0 a 100 (com conceito de A a E) que resume, com pesos fixos e documentados, quatro dimensões já validadas no restante do relatório — nenhum número novo é criado, apenas uma média ponderada transparente:
+
+Se alguma dimensão ou controle WAF estiver sem evidência suficiente, a nota de maturidade fica **não avaliada**. O indicador se refere somente ao inventário observado, não mede a maturidade de todo o ambiente.
 
 | Dimensão | Peso | O que mede |
 | --- | --- | --- |

@@ -234,7 +234,7 @@ export const REPORT_CLIENT_SCRIPT = `
         pass: { label: 'Conforme', cls: 'waf-pass' },
         partial: { label: 'Parcial', cls: 'waf-partial' },
         fail: { label: 'Não atendido', cls: 'waf-fail' },
-        'not-applicable': { label: 'Não aplicável', cls: 'waf-na' },
+        'not-applicable': { label: 'Não avaliado', cls: 'waf-na' },
       };
 
       const BASIS_LABELS = {
@@ -427,6 +427,7 @@ export const REPORT_CLIENT_SCRIPT = `
 
         const rankingRows = (data.worstResourceGroups || []).map(function (item) {
           return '<tr>'
+            + '<td>' + esc(item.subscriptionId || 'Não identificada') + '</td>'
             + '<td>' + esc(item.resourceGroup) + '</td>'
             + '<td>' + item.resourceCount + '</td>'
             + '<td>' + item.missingAnyTagCount + '</td>'
@@ -439,7 +440,7 @@ export const REPORT_CLIENT_SCRIPT = `
           + '<h3 class="subheading">Cobertura de tags (' + data.resourcesInspected + ' recursos inspecionados)</h3>'
           + '<div class="table-scroll"><table><thead><tr><th>Tag</th><th>Com tag</th><th>Sem tag</th><th>% sem tag</th></tr></thead><tbody>' + coverageRows + '</tbody></table></div>'
           + (rankingRows
-              ? '<h3 class="subheading">Resource groups com pior governança</h3><div class="table-scroll"><table><thead><tr><th>Resource Group</th><th>Recursos</th><th>Sem alguma tag</th><th>% sem alguma tag</th></tr></thead><tbody>' + rankingRows + '</tbody></table></div>'
+              ? '<h3 class="subheading">Resource groups com pior governança</h3><div class="table-scroll"><table><thead><tr><th>Assinatura</th><th>Resource Group</th><th>Recursos</th><th>Sem alguma tag</th><th>% sem alguma tag</th></tr></thead><tbody>' + rankingRows + '</tbody></table></div>'
               : '');
       }
 
@@ -593,9 +594,9 @@ export const REPORT_CLIENT_SCRIPT = `
 
         document.getElementById('waf-body').innerHTML =
           '<div class="waf-header">'
-          + '<div class="waf-score waf-grade-' + esc(waf.grade) + '">'
-          + '<span class="waf-grade">' + esc(waf.grade) + '</span>'
-          + '<span class="waf-number">' + Number(waf.score).toFixed(0) + '<small>/100</small></span>'
+          + '<div class="waf-score waf-grade-' + esc(waf.grade || 'na') + '">'
+          + '<span class="waf-grade">' + esc(waf.grade || '—') + '</span>'
+          + '<span class="waf-number">' + (waf.score == null ? 'Não avaliada' : Number(waf.score).toFixed(0) + '<small>/100</small>') + '</span>'
           + '</div>'
           + '<p class="waf-summary">' + esc(waf.summary) + '</p>'
           + '</div>'
@@ -1002,7 +1003,7 @@ export const REPORT_CLIENT_SCRIPT = `
         }).join('');
 
         document.getElementById('ownership-container').innerHTML =
-          '<div class="diff-note">Cobertura de tag de responsável: <strong>' + coverage + '%</strong> ('
+          '<div class="diff-note">Cobertura de tag de responsável nos achados de ociosidade: <strong>' + coverage + '%</strong> ('
           + ownership.taggedResourceCount + ' com tag, ' + ownership.untaggedResourceCount + ' sem tag)</div>'
           + '<div class="coverage-bar"><div class="coverage-fill" style="width:' + coverage + '%"></div></div>'
           + '<div class="table-scroll"><table><thead><tr><th>Responsável</th><th>Origem</th><th>Recursos</th><th>Desperdício mensal</th>'

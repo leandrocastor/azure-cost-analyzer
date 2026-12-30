@@ -13,15 +13,14 @@ const TOP_WORST_RESOURCE_GROUPS = 10;
  * with a non-empty value on the resource.
  */
 const hasTag = (resource: Resource, tagKeys: string[]): boolean => {
-  const normalized = new Map(Object.keys(resource.tags ?? {}).map((key) => [key.trim().toLowerCase(), key]));
-  return tagKeys.some((candidate) => {
-    const match = normalized.get(candidate.trim().toLowerCase());
-    return match !== undefined && Boolean(resource.tags?.[match]?.trim());
-  });
+  const keys = new Set(tagKeys.map((key) => key.trim().toLowerCase()));
+  return Object.entries(resource.tags ?? {}).some(([key, value]) =>
+    keys.has(key.trim().toLowerCase()) && Boolean(value.trim()),
+  );
 };
 
 /**
- * Reports how much of the resource estate is missing the tags that make
+ * Reports how much of the observed detector inventory is missing tags that make
  * showback, chargeback and incident response possible — owner, environment
  * and cost center — and ranks which resource groups are worst-governed.
  * This is a gap native Azure Cost Management and Advisor leave open: they
@@ -42,7 +41,10 @@ export class GovernanceReportService {
     this.costCenterTagKeys = costCenterTagKeys;
   }
 
-  public buildReport(resources: Resource[]): GovernanceReport {
+  public buildReport(
+    resources: Resource[],
+    options: { detectorCoverageComplete?: boolean } = {},
+  ): GovernanceReport {
     if (resources.length === 0) {
       return GovernanceReportSchema.parse({
         resourcesInspected: 0,
@@ -63,10 +65,13 @@ export class GovernanceReportService {
     const worstMissingPercent = Math.max(...coverage.map((item) => item.missingPercent));
     const worstCoverage = coverage.find((item) => item.missingPercent === worstMissingPercent);
 
-    const summary =
+    const result =
       worstCoverage && worstMissingPercent > 0
         ? `${(worstMissingPercent * 100).toFixed(0)}% dos ${resources.length} recurso(s) inspecionados não têm a tag de ${worstCoverage.label.toLowerCase()}, a lacuna de governança mais crítica encontrada.`
         : `Todos os ${resources.length} recurso(s) inspecionados têm as tags de governança avaliadas.`;
+    const summary = `${result} Inventário limitado aos recursos observados pelos detectores, não a todo o ambiente.${
+      options.detectorCoverageComplete === true ? '' : ' Coleta parcial ou cobertura não comprovada.'
+    }`;
 
     return GovernanceReportSchema.parse({
       resourcesInspected: resources.length,
@@ -90,16 +95,24 @@ export class GovernanceReportService {
   }
 
   private rankResourceGroups(resources: Resource[]): GovernanceRankingEntry[] {
-    const byGroup = new Map<string, Resource[]>();
+    const byGroup = new Map<string, { subscriptionId?: string; resourceGroup: string; resources: Resource[] }>();
     for (const resource of resources) {
-      const key = resource.resourceGroup || 'N/A';
-      const bucket = byGroup.get(key) ?? [];
-      bucket.push(resource);
+      const subscriptionId = /^\/subscriptions\/([^/]+)\//i.exec(resource.id)?.[1];
+      const resourceGroup = resource.resourceGroup || 'N/A';
+      const key = subscriptionId && resourceGroup !== 'N/A'
+        ? JSON.stringify([subscriptionId.toLowerCase(), resourceGroup.toLowerCase()])
+        : JSON.stringify(['unknown', resource.id]);
+      const bucket = byGroup.get(key) ?? {
+        ...(subscriptionId ? { subscriptionId } : {}),
+        resourceGroup,
+        resources: [],
+      };
+      bucket.resources.push(resource);
       byGroup.set(key, bucket);
     }
 
-    return [...byGroup.entries()]
-      .map(([resourceGroup, group]) => {
+    return [...byGroup.values()]
+      .map(({ subscriptionId, resourceGroup, resources: group }) => {
         const missingAnyTagCount = group.filter(
           (resource) =>
             !hasTag(resource, this.ownerTagKeys) ||
@@ -108,6 +121,7 @@ export class GovernanceReportService {
         ).length;
 
         return {
+          ...(subscriptionId ? { subscriptionId } : {}),
           resourceGroup,
           resourceCount: group.length,
           missingAnyTagCount,

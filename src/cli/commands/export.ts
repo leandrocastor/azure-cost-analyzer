@@ -472,6 +472,7 @@ export default class ExportCommand extends Command {
         resources: inventory,
         ownerTagKeys: ownerTagKeys && ownerTagKeys.length > 0 ? ownerTagKeys : undefined,
         subscriptionCount: analyzedSubscriptions.length,
+        detectorCoverageComplete,
       });
 
       const mergedLedger = mergeResourceLedgers(resourceLedgers);
@@ -490,7 +491,9 @@ export default class ExportCommand extends Command {
         idleResources,
       );
 
-      const governance = new GovernanceReportService().buildReport(inventory);
+      const governance = new GovernanceReportService(
+        ownerTagKeys && ownerTagKeys.length > 0 ? ownerTagKeys : undefined,
+      ).buildReport(inventory, { detectorCoverageComplete });
 
       const unitEconomics = new UnitEconomicsService().build(inventory, mergedLedger);
 
