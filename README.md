@@ -63,6 +63,8 @@ Arquivos CSV descompactados são lidos incrementalmente, inclusive acima de 50 M
 
 Como referência, um teste local sintético com 120.000 linhas selecionadas e CSV de 55,6 MiB usou aproximadamente 652 MiB de memória residente no pico e gerou JSON de 115 MiB. Esses números variam conforme dados, formato e ambiente; não representam garantia de capacidade.
 
+A investigação FOCUS separa linhas com `CommitmentDiscountId` e linhas indicativas de uso comprometido sem identificador. Isso mostra cobertura observada, mas não confirma utilização, vencimento, preço contratado ou caixa efetivamente liberada. No modo ao vivo, os relatórios continuam sem consultar cobertura/utilização desses contratos.
+
 O HTML padrão é `azure-cost-investigation.html`; JSON vai para stdout quando `--output` não é informado. A gravação com `--output` **não sobrescreve arquivos existentes** e usa permissões `0600` em sistemas POSIX. Relatórios contêm identificadores e valores financeiros: revise-os antes de compartilhar. Para reportar problemas à comunidade, use o exemplo sintético ou um caso anonimizado, nunca sua fatura real.
 
 ## Funcionalidades

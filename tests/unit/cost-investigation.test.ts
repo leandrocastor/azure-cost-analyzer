@@ -374,6 +374,30 @@ describe('offline FOCUS investigation', () => {
     expect(result.currencies[0]!.delta).toBe('-12.00');
     expect(result.evidence.map((entry) => entry.period)).toEqual([baseline, current]);
   });
+
+  it('reports commitment coverage separately and does not infer it from an unlabeled discount', () => {
+    const header = `${HEADER},CommitmentDiscountId,PricingCategory`;
+    const identified = 'discount-1,CommittedUsage';
+    const unidentified = ',CommittedUsage';
+    const result = analyze(
+      `${header}\n` +
+        `${row(baseline, '10')},${identified}\n` +
+        `${row(current, '20')},${identified}\n` +
+        `${row(current, '5')},${unidentified}`,
+    );
+    const currency = result.currencies[0]!;
+    expect(currency.commitmentCoverage).toMatchObject({
+      baselineIdentifiedRows: 1,
+      currentIdentifiedRows: 1,
+      baselineIdentifiedCost: '10.00',
+      currentIdentifiedCost: '20.00',
+      baselineUnidentifiedRows: 0,
+      currentUnidentifiedRows: 1,
+      baselineUnidentifiedCost: '0.00',
+      currentUnidentifiedCost: '5.00',
+    });
+    expect(result.warnings.join(' ')).toContain('CommitmentDiscountId');
+  });
 });
 
 describe('investigation HTML', () => {
@@ -388,6 +412,8 @@ describe('investigation HTML', () => {
     expect(report).toContain('Efeito quantidade');
     expect(report).toContain('BRL 200.00');
     expect(report).toContain('BRL 250.00');
+    expect(report).toContain('Cobertura de reservas e Savings Plans');
+    expect(report).toContain('não confirma tipo, utilização, vencimento, preço contratado ou caixa liberada');
     expect(report).toContain('Evidência insuficiente');
     expect(report).toContain('href="#currency-BRL"');
     expect(report).toContain('id="currency-BRL"');

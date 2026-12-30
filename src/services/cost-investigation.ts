@@ -93,6 +93,17 @@ export type CostInvestigation = {
         evidence: InvestigationDriver['evidence'];
       };
     };
+    commitmentCoverage: {
+      baselineIdentifiedRows: number;
+      currentIdentifiedRows: number;
+      baselineIdentifiedCost: string;
+      currentIdentifiedCost: string;
+      baselineUnidentifiedRows: number;
+      currentUnidentifiedRows: number;
+      baselineUnidentifiedCost: string;
+      currentUnidentifiedCost: string;
+      evidence: InvestigationDriver['evidence'];
+    };
     billingBridge: {
       chargeCategory: string;
       chargeClass: string;
@@ -636,15 +647,15 @@ class InvestigationBuilder {
       const after = rows.filter((row) => row.period === current);
       const sum = (items: InvestigationEvidence[]): bigint =>
         items.reduce((total, row) => total + parseAmount(row.billedCost), 0n);
-      const identified = rows.filter(
+      const scopeIdentified = rows.filter(
         (row) => row.providerName && row.billingAccountId && row.subAccountId,
       );
-      const unidentified = rows.filter(
+      const scopeUnidentified = rows.filter(
         (row) => !row.providerName || !row.billingAccountId || !row.subAccountId,
       );
-      const unidentifiedBefore = unidentified.filter((row) => row.period === baseline);
-      const unidentifiedAfter = unidentified.filter((row) => row.period === current);
-      const scopes = buildDrivers(identified, 'scope', baseline);
+      const scopeUnidentifiedBefore = scopeUnidentified.filter((row) => row.period === baseline);
+      const scopeUnidentifiedAfter = scopeUnidentified.filter((row) => row.period === current);
+      const scopes = buildDrivers(scopeIdentified, 'scope', baseline);
       const hasBothPeriods = before.length > 0 && after.length > 0;
       if (!hasBothPeriods) {
         warnings.push(
@@ -656,6 +667,21 @@ class InvestigationBuilder {
           `${currency}: há escopos identificados em apenas um período. Confira os arquivos e a abrangência antes de interpretar a variação; ausência de linhas não comprova custo zero.`,
         );
       }
+      const commitmentRows = rows.filter((row) =>
+        row.commitmentDiscountId ||
+        /commitment|committed|reservation|savings|reserved/i.test(row.pricingCategory),
+      );
+      const identified = commitmentRows.filter((row) => row.commitmentDiscountId);
+      const unidentified = commitmentRows.filter((row) => !row.commitmentDiscountId);
+      const identifiedBefore = identified.filter((row) => row.period === baseline);
+      const identifiedAfter = identified.filter((row) => row.period === current);
+      const unidentifiedBefore = unidentified.filter((row) => row.period === baseline);
+      const unidentifiedAfter = unidentified.filter((row) => row.period === current);
+      if (unidentified.length > 0) {
+        warnings.push(
+          `${currency}: há ${unidentified.length} linha(s) indicativas de compromisso sem CommitmentDiscountId. Uso de reserva/Savings Plan e caixa liberada ficam não confirmados.`,
+        );
+      }
       return {
         currency,
         baselineCost: amountText(sum(before)),
@@ -665,14 +691,28 @@ class InvestigationBuilder {
         scopeCoverage: {
           identified: scopes,
           unidentified: {
-            baselineCount: unidentifiedBefore.length,
-            currentCount: unidentifiedAfter.length,
-            baselineCost: amountText(sum(unidentifiedBefore)),
-            currentCost: amountText(sum(unidentifiedAfter)),
+            baselineCount: scopeUnidentifiedBefore.length,
+            currentCount: scopeUnidentifiedAfter.length,
+            baselineCost: amountText(sum(scopeUnidentifiedBefore)),
+            currentCost: amountText(sum(scopeUnidentifiedAfter)),
             evidence: {
-              baseline: unidentifiedBefore.map((row) => row.id),
-              current: unidentifiedAfter.map((row) => row.id),
+              baseline: scopeUnidentifiedBefore.map((row) => row.id),
+              current: scopeUnidentifiedAfter.map((row) => row.id),
             },
+          },
+        },
+        commitmentCoverage: {
+          baselineIdentifiedRows: identifiedBefore.length,
+          currentIdentifiedRows: identifiedAfter.length,
+          baselineIdentifiedCost: amountText(sum(identifiedBefore)),
+          currentIdentifiedCost: amountText(sum(identifiedAfter)),
+          baselineUnidentifiedRows: unidentifiedBefore.length,
+          currentUnidentifiedRows: unidentifiedAfter.length,
+          baselineUnidentifiedCost: amountText(sum(unidentifiedBefore)),
+          currentUnidentifiedCost: amountText(sum(unidentifiedAfter)),
+          evidence: {
+            baseline: [...identifiedBefore, ...unidentifiedBefore].map((row) => row.id),
+            current: [...identifiedAfter, ...unidentifiedAfter].map((row) => row.id),
           },
         },
         billingBridge: billingBridge(rows, baseline),
@@ -701,6 +741,7 @@ class InvestigationBuilder {
         'Presença em apenas um período não comprova criação ou exclusão de recurso. Queda de custo não comprova economia causada por uma ação.',
         'Serviço, recurso e categoria são visões alternativas do mesmo total: não devem ser somadas entre si. Moedas nunca são convertidas ou somadas.',
         'Atribui a variação às cobranças observadas; não infere causa técnica, mudança de tarifa, câmbio ou compromissos sem evidência adicional. A ponte quantidade/custo unitário é aritmética, não prova causalidade.',
+        'CommitmentDiscountId identifica cobertura explícita no FOCUS, mas não comprova tipo, utilização, vencimento ou caixa liberada. Linhas indicativas sem ID ficam não confirmadas.',
       ],
     };
   }

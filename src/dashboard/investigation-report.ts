@@ -67,6 +67,13 @@ export const generateInvestigationReport = (
       <p>Não é possível comparar essas linhas por escopo; elas continuam incluídas nos totais.</p>
       <p>Base: ${evidenceLinks(result.scopeCoverage.unidentified.evidence.baseline)}<br>Atual: ${evidenceLinks(result.scopeCoverage.unidentified.evidence.current)}</p>
     </details>
+    <h3>Cobertura de reservas e Savings Plans</h3>
+    <p>O FOCUS identifica compromissos pelo <code>CommitmentDiscountId</code>, mas não confirma tipo, utilização, vencimento, preço contratado ou caixa liberada.</p>
+    <table><thead><tr><th>Estado</th><th>Base</th><th>Atual</th></tr></thead><tbody>
+      <tr><td>Commitment ID identificado</td><td>${result.commitmentCoverage.baselineIdentifiedRows} linha(s), ${money(result.currency, result.commitmentCoverage.baselineIdentifiedCost)}</td><td>${result.commitmentCoverage.currentIdentifiedRows} linha(s), ${money(result.currency, result.commitmentCoverage.currentIdentifiedCost)}</td></tr>
+      <tr><td>ID ausente, indicação de compromisso</td><td>${result.commitmentCoverage.baselineUnidentifiedRows} linha(s), ${money(result.currency, result.commitmentCoverage.baselineUnidentifiedCost)}</td><td>${result.commitmentCoverage.currentUnidentifiedRows} linha(s), ${money(result.currency, result.commitmentCoverage.currentUnidentifiedCost)}</td></tr>
+    </tbody></table>
+    <p>Linhas identificadas: ${evidenceLinks(result.commitmentCoverage.evidence.baseline)} na base; ${evidenceLinks(result.commitmentCoverage.evidence.current)} no período atual. Esta cobertura não equivale à utilização ou economia de compromisso.</p>
     <h3>De onde vem a variação?</h3>
     <p>Esta ponte separa uso, créditos, compras e correções sem assumir que toda alta é consumo.</p>
     <div class="scroll"><table><thead><tr><th>Tipo</th><th>Base</th><th>Atual</th><th>Variação</th><th>Interpretação e evidência</th></tr></thead><tbody>${result.billingBridge
