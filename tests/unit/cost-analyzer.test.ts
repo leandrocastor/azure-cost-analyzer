@@ -154,6 +154,27 @@ describe('CostAnalyzerService', () => {
     expect(ledger.resources['/subscriptions/sub/disks/disk-a']).toEqual({ '2026-02': 25 });
   });
 
+  it('retains the observed currency when every billing row lacks a resource ID', async () => {
+    usageMock.mockResolvedValue({
+      columns: [{ name: 'PreTaxCost' }, { name: 'UsageDate' }, { name: 'ResourceId' }, { name: 'Currency' }],
+      rows: [[25, '2026-02-01', '', 'BRL']],
+    });
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    const ledger = await service.queryResourceCosts('sub', '2026-01-01', '2026-03-31');
+    expect(ledger.currency).toBe('BRL');
+    expect(ledger.resources).toEqual({});
+  });
+
+  it('does not invent a currency for an empty resource-cost query', async () => {
+    usageMock.mockResolvedValue({ columns: [], rows: [] });
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    const ledger = await service.queryResourceCosts('sub', '2026-01-01', '2026-03-31');
+    expect(ledger.currency).toBeNull();
+    expect(ledger.resources).toEqual({});
+    expect(await service.queryResourceCosts('sub', '2026-01-01', '2026-03-31')).toEqual(ledger);
+    expect(usageMock).toHaveBeenCalledTimes(1);
+  });
+
   it('marks only fully queried closed calendar months as complete', async () => {
     usageMock.mockResolvedValue({
       columns: [{ name: 'PreTaxCost' }, { name: 'UsageDate' }, { name: 'ResourceId' }, { name: 'Currency' }],

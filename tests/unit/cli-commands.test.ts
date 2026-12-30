@@ -5,6 +5,7 @@ import path from 'node:path';
 import { validEnv, mockCostSummary, mockIdleResources, mockRecommendations } from '../fixtures/mock-data';
 import { generateStaticReport } from '@/dashboard/report';
 import type { GovernanceReport, UnitEconomicsReport, WafScorecard } from '@/models';
+import type { ResourceCostQueryResult } from '@/services/cost-analyzer';
 
 const spinner = {
   start: vi.fn(() => spinner),
@@ -30,7 +31,7 @@ const azureClientMock = vi.hoisted(() => ({
 }));
 const costAnalyzerMock = vi.hoisted(() => ({
   queryCosts: vi.fn(async () => mockCostSummary),
-  queryResourceCosts: vi.fn(async () => ({ currency: mockCostSummary.currency, months: [], resources: {} })),
+  queryResourceCosts: vi.fn(async (): Promise<ResourceCostQueryResult> => ({ currency: mockCostSummary.currency, months: [], resources: {} })),
   queryCostsByTag: vi.fn(async () => []),
   getCostsByPeriod: vi.fn(async () => []),
   detectAnomalies: vi.fn(() => []),
@@ -118,6 +119,44 @@ describe('CLI command classes', () => {
       '--output', reportOutputPath, '--subscription', 'sub-a', '--currency', 'USD', '--no-remediation',
     ])).rejects.toThrow('does not match billing currency');
     expect(existsSync(reportOutputPath)).toBe(false);
+  });
+
+  it('rejects a conflicting observed ledger currency even when no resource IDs are present', async () => {
+    costAnalyzerMock.queryCosts.mockResolvedValue({ ...mockCostSummary, currency: 'USD' });
+    costAnalyzerMock.queryResourceCosts.mockResolvedValueOnce({
+      currency: 'BRL', months: [], resources: {},
+    });
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { spendWorklist: { resourceDetailAvailable: boolean }; warnings: string[] };
+    expect(data.spendWorklist.resourceDetailAvailable).toBe(false);
+    expect(data.warnings.join(' ')).toContain('Billing currencies do not match: USD and BRL');
+    expect(spinner.warn).toHaveBeenCalledWith(expect.stringContaining('análise parcial'));
+  });
+
+  it('uses the confirmed subscription currency for a genuinely empty query', async () => {
+    costAnalyzerMock.queryCosts.mockResolvedValue({ ...mockCostSummary, currency: 'BRL' });
+    costAnalyzerMock.queryResourceCosts.mockResolvedValueOnce({
+      currency: null, months: [], resources: {},
+    });
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { spendWorklist: { currency: string; resourceDetailAvailable: boolean } };
+    expect(data.spendWorklist).toMatchObject({ currency: 'BRL', resourceDetailAvailable: true });
+  });
+
+  it('does not apply the summary currency to resource costs with unknown currency', async () => {
+    costAnalyzerMock.queryResourceCosts.mockResolvedValueOnce({
+      currency: null, months: ['2026-08'], resources: { '/subscriptions/sub-a/resource': { '2026-08': 5 } },
+    });
+    await ExportCommand.run(['--output', reportOutputPath, '--subscription', 'sub-a', '--no-remediation']);
+    const html = readFileSync(reportOutputPath, 'utf8');
+    expect(html).toContain('Resource costs were returned without a confirmed billing currency');
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    const data = JSON.parse(embedded![1]!) as { spendWorklist: { resourceDetailAvailable: boolean } };
+    expect(data.spendWorklist.resourceDetailAvailable).toBe(false);
   });
 
   it('does not overwrite an existing report or remediation script', async () => {

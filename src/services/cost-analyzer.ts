@@ -40,6 +40,11 @@ export type ResourceCostLedger = {
   resources: Record<string, Record<string, number>>;
 };
 
+/** A query with no billing rows cannot establish a currency. */
+export type ResourceCostQueryResult = Omit<ResourceCostLedger, 'currency'> & {
+  currency: string | null;
+};
+
 export type TaggedCostEntry = {
   period: string;
   tagValue: string;
@@ -186,11 +191,11 @@ export class CostAnalyzerService {
     subscriptionId: string,
     startDate: string,
     endDate: string,
-  ): Promise<ResourceCostLedger> {
+  ): Promise<ResourceCostQueryResult> {
     const cacheKey = `${subscriptionId}:${startDate}:${endDate}:resource-monthly`;
     const cached = this.cache.get(cacheKey);
     if (cached) {
-      return cached as ResourceCostLedger;
+      return cached as ResourceCostQueryResult;
     }
 
     const scope = `/subscriptions/${subscriptionId}`;
@@ -323,12 +328,11 @@ export class CostAnalyzerService {
     result: QueryResult,
     startDate: string,
     endDate: string,
-  ): ResourceCostLedger {
+  ): ResourceCostQueryResult {
     const columns = (result.columns ?? []).map((column) => column.name ?? '');
     const rows = result.rows ?? [];
-    this.assertSingleCurrency(
-      rows.map((row) => this.readCurrency(row, columns)),
-    );
+    const currencies = rows.map((row) => this.readCurrency(row, columns));
+    this.assertSingleCurrency(currencies);
     const resources: Record<string, Record<string, number>> = {};
     const months = new Set<string>();
     const coveredMonths = new Set<string>();
@@ -346,8 +350,6 @@ export class CostAnalyzerService {
         completeMonths.add(formatMonth(month));
       }
     }
-    let currency = 'USD';
-
     for (const row of rows) {
       const amount = this.readAmount(row, columns);
       const month = this.readMonth(row, columns);
@@ -359,7 +361,6 @@ export class CostAnalyzerService {
         continue;
       }
 
-      currency = this.readCurrency(row, columns);
       months.add(month);
 
       const bucket = (resources[resourceId.toLowerCase()] ??= {});
@@ -367,7 +368,7 @@ export class CostAnalyzerService {
     }
 
     return {
-      currency,
+      currency: currencies[0] ?? null,
       months: [...months].sort(),
       coveredMonths: [...coveredMonths].sort(),
       completeMonths: [...completeMonths].sort(),

@@ -335,16 +335,15 @@ cost-analyzer detect --resource-type app-service-plan
 
 #### Reconciliation against the actual invoice
 
-Idle detection reasons about utilization and list prices, which is a **projection** of what a resource would cost. Cost Management knows what it **actually cost**. When the two disagree, the invoice wins:
+Idle detection uses utilization and list prices, which are a **projection**. Reconciliation uses observed historical Cost Management costs, which can be updated later:
 
-| Situation on the invoice | What the report does |
+| Cost evidence | What the report does |
 | --- | --- |
-| Resource was never billed in the period | The finding is **dropped**. This is the case for an App Service on the F1 Free tier: there is nothing to save |
-| Resource was billed before but stopped | The finding is **kept and stated explicitly**: "no charges since May 2026, when it cost R$ 210.50". Savings drop to zero, because there is nothing left to recover |
-| Resource is still billed | The estimate is **capped at the amount actually billed** in the most recent month. No action can save more than the resource costs |
-| Resource absent from cost data | The estimate is kept but flagged as **not confirmed by the invoice**, with reduced confidence |
+| Positive cost observed for every billing unit in the latest complete month | Caps the estimate at the observed historical cost; this does not confirm future savings |
+| Missing, zero, residual or negative adjusted cost | Keeps the estimate **unconfirmed**, without assuming the resource is free or billing stopped |
+| Resource query unavailable or its currency differs from the summary | Excludes the ledger from reconciliation and reports partial coverage |
 
-Every finding shows its month-by-month cost, so the trend is visible instead of hidden behind a single estimated figure.
+When the resource query has no rows, it cannot confirm a currency: `queryResourceCosts` returns `currency: null`. Only in that case, export uses the currency confirmed by the same subscription's summary. Rows without `ResourceId` are not attributed to resources, but their observed currency is still checked; mismatched currencies are neither converted nor overwritten. This return type change affects direct service integrations.
 
 #### Documented basis for every recommendation
 
