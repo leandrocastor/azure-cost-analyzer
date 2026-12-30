@@ -578,17 +578,28 @@ export const GovernanceReportSchema = z.object({
  */
 export const UnitEconomicsEntrySchema = z.object({
   key: z.string().min(1),
-  monthlyCost: nonNegativeNumber,
+  monthlyCost: costAmount.nullable(),
   resourceCount: z.number().int().min(0),
-  shareOfTaggedTotal: z.number().min(0).max(1),
+  billedResourceCount: z.number().int().min(0),
+  shareOfTaggedTotal: z.number().min(0).max(1).nullable(),
 });
 
 export const UnitEconomicsReportSchema = z.object({
   groupTagKey: z.string().min(1),
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  currency: z.string().min(1),
+  ledgerQueriesComplete: z.boolean(),
   entries: z.array(UnitEconomicsEntrySchema),
-  taggedMonthlyCost: nonNegativeNumber,
-  untaggedMonthlyCost: nonNegativeNumber,
+  totalGroups: z.number().int().min(0),
+  taggedMonthlyCost: costAmount.nullable(),
+  untaggedMonthlyCost: costAmount.nullable(),
   untaggedResourceCount: z.number().int().min(0),
+  missingCostResourceCount: z.number().int().min(0),
+  conflictingTagResourceCount: z.number().int().min(0),
+  conflictingTagBilledCost: costAmount,
+  unmatchedBilledResourceCount: z.number().int().min(0),
+  unmatchedBilledCost: costAmount,
+  ledgerMonthlyCost: costAmount,
   summary: z.string().min(1),
 });
 

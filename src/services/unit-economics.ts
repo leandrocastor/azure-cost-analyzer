@@ -26,15 +26,6 @@ export const DEFAULT_UNIT_ECONOMICS_TAG_KEYS = [
 
 const MAX_ENTRIES = 15;
 
-const latestBilledAmount = (resourceId: string, ledger: ResourceCostLedger): number => {
-  const months = ledger.resources[resourceId.toLowerCase()];
-  if (!months) {
-    return 0;
-  }
-  const latestMonth = ledger.completeMonths?.at(-1);
-  return latestMonth ? (months[latestMonth] ?? 0) : 0;
-};
-
 const findTagValue = (resource: Resource, tagKeys: string[]): string | undefined => {
   const tags = resource.tags ?? {};
   const normalized = new Map(Object.entries(tags).map(([key, value]) => [key.trim().toLowerCase(), value]));
@@ -48,11 +39,8 @@ const findTagValue = (resource: Resource, tagKeys: string[]): string | undefined
 };
 
 /**
- * Groups real billed cost (never a list-price projection) by a single
- * "cost per what" tag — the answer to "how much is this app/customer/project
- * actually costing", which neither Cost Management nor Advisor break down on
- * their own. Returns undefined when none of the candidate tags are used
- * anywhere in the estate, rather than forcing a misleading empty section.
+ * Groups observed resource costs by current tags, not historical billing tags.
+ * The detector inventory and resource-cost query do not cover every charge.
  */
 export class UnitEconomicsService {
   private readonly candidateTagKeys: string[];
@@ -61,56 +49,126 @@ export class UnitEconomicsService {
     this.candidateTagKeys = candidateTagKeys;
   }
 
-  public build(resources: Resource[], ledger: ResourceCostLedger): UnitEconomicsReport | undefined {
-    if (!ledger.completeMonths?.length) return undefined;
+  public build(
+    resources: Resource[],
+    ledger: ResourceCostLedger,
+    options: { ledgerQueriesComplete?: boolean } = {},
+  ): UnitEconomicsReport | undefined {
+    const month = ledger.completeMonths?.at(-1);
+    if (!month) return undefined;
     const groupTagKey = this.resolveGroupTagKey(resources);
     if (!groupTagKey) {
       return undefined;
     }
 
-    const byKey = new Map<string, { monthlyCost: number; resourceCount: number }>();
+    const inventory = new Map<string, Set<string | null>>();
+    for (const resource of resources) {
+      const id = resource.id.toLowerCase();
+      const tags = inventory.get(id) ?? new Set<string | null>();
+      tags.add(findTagValue(resource, [groupTagKey]) ?? null);
+      inventory.set(id, tags);
+    }
+
+    const billed = new Map<string, number>();
+    for (const [resourceId, months] of Object.entries(ledger.resources)) {
+      const amount = months[month];
+      if (amount === undefined) continue;
+      if (!Number.isFinite(amount)) throw new Error(`Invalid resource cost for ${month}.`);
+      const id = resourceId.toLowerCase();
+      if (billed.has(id)) throw new Error(`Duplicate resource cost ID for ${month}.`);
+      billed.set(id, amount);
+    }
+
+    const byKey = new Map<string, { monthlyCost: number; resourceCount: number; billedResourceCount: number }>();
     let untaggedMonthlyCost = 0;
     let untaggedResourceCount = 0;
+    let untaggedBilledCount = 0;
+    let missingCostResourceCount = 0;
+    let conflictingTagResourceCount = 0;
+    let conflictingTagBilledCost = 0;
+    let hasNegativeTaggedCost = false;
 
-    for (const resource of resources) {
-      const monthlyCost = latestBilledAmount(resource.id, ledger);
-      const tagValue = findTagValue(resource, [groupTagKey]);
-
-      if (!tagValue) {
-        untaggedMonthlyCost += monthlyCost;
+    for (const [id, tags] of inventory) {
+      const monthlyCost = billed.get(id);
+      if (monthlyCost === undefined) missingCostResourceCount += 1;
+      if (tags.size > 1) {
+        conflictingTagResourceCount += 1;
+        if (monthlyCost !== undefined) conflictingTagBilledCost += monthlyCost;
+        continue;
+      }
+      const tagValue = tags.values().next().value;
+      if (tagValue == null) {
+        if (monthlyCost !== undefined) {
+          untaggedMonthlyCost += monthlyCost;
+          untaggedBilledCount += 1;
+        }
         untaggedResourceCount += 1;
         continue;
       }
 
-      const bucket = byKey.get(tagValue) ?? { monthlyCost: 0, resourceCount: 0 };
-      bucket.monthlyCost += monthlyCost;
+      const bucket = byKey.get(tagValue) ?? { monthlyCost: 0, resourceCount: 0, billedResourceCount: 0 };
+      if (monthlyCost !== undefined) {
+        bucket.monthlyCost += monthlyCost;
+        bucket.billedResourceCount += 1;
+        if (monthlyCost < 0) hasNegativeTaggedCost = true;
+      }
       bucket.resourceCount += 1;
       byKey.set(tagValue, bucket);
     }
 
-    const taggedMonthlyCost = Number([...byKey.values()].reduce((sum, item) => sum + item.monthlyCost, 0).toFixed(2));
+    const groups = [...byKey.values()];
+    const taggedBilledCount = groups.reduce((sum, item) => sum + item.billedResourceCount, 0);
+    const taggedTotal = groups.reduce((sum, item) => sum + item.monthlyCost, 0);
+    let unmatchedBilledResourceCount = 0;
+    let unmatchedBilledCost = 0;
+    let ledgerMonthlyCost = 0;
+    for (const [id, amount] of billed) {
+      ledgerMonthlyCost += amount;
+      if (!inventory.has(id)) {
+        unmatchedBilledResourceCount += 1;
+        unmatchedBilledCost += amount;
+      }
+    }
 
     const entries: UnitEconomicsEntry[] = [...byKey.entries()]
       .map(([key, item]) => ({
         key,
-        monthlyCost: Number(item.monthlyCost.toFixed(2)),
+        monthlyCost: item.billedResourceCount > 0 ? item.monthlyCost : null,
         resourceCount: item.resourceCount,
-        shareOfTaggedTotal: taggedMonthlyCost > 0 ? Number((item.monthlyCost / taggedMonthlyCost).toFixed(4)) : 0,
+        billedResourceCount: item.billedResourceCount,
+        shareOfTaggedTotal: item.billedResourceCount > 0 && taggedTotal > 0 && !hasNegativeTaggedCost
+          ? Math.min(1, Math.max(0, item.monthlyCost / taggedTotal))
+          : null,
       }))
-      .sort((left, right) => right.monthlyCost - left.monthlyCost)
+      .sort((left, right) => {
+        if (left.monthlyCost === null) return right.monthlyCost === null ? 0 : 1;
+        if (right.monthlyCost === null) return -1;
+        return right.monthlyCost - left.monthlyCost;
+      })
       .slice(0, MAX_ENTRIES);
 
-    const summary =
-      entries.length === 0
-        ? `Nenhum recurso com a tag "${groupTagKey}" preenchida gera custo faturado no período.`
-        : `Custo observado no último mês completo, agrupado pelas tags atuais "${groupTagKey}" dos recursos inspecionados: ${entries.length} valor(es) distintos, liderado por "${entries[0]?.key}" com ${entries[0]?.monthlyCost.toFixed(2)} ${ledger.currency}. As tags podem ter mudado desde a cobrança.`;
+    const summary = `Custos por recurso observados em ${month}, agrupados pela tag atual "${groupTagKey}" do inventário limitado aos detectores. As tags podem ter mudado desde a cobrança; linhas sem ResourceId não constam deste detalhamento. Ausência de linha por recurso não comprova custo zero. ${
+      options.ledgerQueriesComplete === true
+        ? 'Consultas por recurso concluídas para as assinaturas selecionadas; isso não comprova fatura finalizada.'
+        : 'Consultas por recurso incompletas ou cobertura não comprovada para as assinaturas selecionadas.'
+    }`;
 
     return UnitEconomicsReportSchema.parse({
       groupTagKey,
+      month,
+      currency: ledger.currency,
+      ledgerQueriesComplete: options.ledgerQueriesComplete === true,
       entries,
-      taggedMonthlyCost,
-      untaggedMonthlyCost: Number(untaggedMonthlyCost.toFixed(2)),
+      totalGroups: byKey.size,
+      taggedMonthlyCost: taggedBilledCount > 0 ? taggedTotal : null,
+      untaggedMonthlyCost: untaggedBilledCount > 0 ? untaggedMonthlyCost : null,
       untaggedResourceCount,
+      missingCostResourceCount,
+      conflictingTagResourceCount,
+      conflictingTagBilledCost,
+      unmatchedBilledResourceCount,
+      unmatchedBilledCost,
+      ledgerMonthlyCost,
       summary,
     });
   }

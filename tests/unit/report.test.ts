@@ -85,6 +85,7 @@ describe('generateStaticReport', () => {
         }],
       },
     });
+
     const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
     type Stub = { textContent: string; innerHTML: string; hidden: boolean; value: string };
     const elements = new Map<string, Stub>();
@@ -101,6 +102,45 @@ describe('generateStaticReport', () => {
     expect(rendered).toContain('Não avaliado');
     expect(rendered).not.toContain('0<small>/100');
     expect(rendered).toContain('Cobertura parcial');
+  });
+
+  it('renders missing tag costs and negative adjustments without inventing percentages', () => {
+    const html = generateStaticReport({
+      ...baseData,
+      unitEconomics: {
+        groupTagKey: 'app', month: '2026-08', currency: 'BRL', ledgerQueriesComplete: false,
+        entries: [
+          { key: '<app>', monthlyCost: -2, resourceCount: 1, billedResourceCount: 1, shareOfTaggedTotal: null },
+          { key: 'tiny', monthlyCost: -0.00000002, resourceCount: 1, billedResourceCount: 1, shareOfTaggedTotal: null },
+          { key: 'missing', monthlyCost: null, resourceCount: 1, billedResourceCount: 0, shareOfTaggedTotal: null },
+        ],
+        totalGroups: 3, taggedMonthlyCost: -2.00000002, untaggedMonthlyCost: null,
+        untaggedResourceCount: 0, missingCostResourceCount: 1,
+        conflictingTagResourceCount: 0, conflictingTagBilledCost: 0,
+        unmatchedBilledResourceCount: 1, unmatchedBilledCost: 3, ledgerMonthlyCost: 1,
+        summary: 'Consultas incompletas.',
+      },
+    });
+    const embedded = /<script id="report-data" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    type Stub = { textContent: string; innerHTML: string; hidden: boolean; value: string };
+    const elements = new Map<string, Stub>();
+    const getElementById = (id: string): Stub => {
+      if (!elements.has(id)) elements.set(id, {
+        textContent: id === 'report-data' ? embedded![1]! : '',
+        innerHTML: '', hidden: true, value: id === 'idle-sort' ? 'idleScore-desc' : '',
+      });
+      return elements.get(id)!;
+    };
+    new Script(REPORT_CLIENT_SCRIPT).runInNewContext({ document: { getElementById }, Intl });
+    const rendered = getElementById('unit-economics-body').innerHTML;
+    expect(rendered).toContain('&lt;app&gt;');
+    expect(rendered).toContain('Não observado');
+    expect(rendered).toContain('Não calculada');
+    expect(rendered).toContain('Consultas incompletas.');
+    expect(rendered).toContain('fora do inventário');
+    expect(rendered).toContain('R$');
+    expect(rendered).toContain('-2.000000e-8 BRL');
+    expect(rendered).not.toContain('NaN%');
   });
 
   it('executes the cash-capture renderer with escaped evidence and per-currency amounts', () => {
@@ -601,16 +641,23 @@ describe('generateStaticReport — seções de diferenciação', () => {
     const html = generateStaticReport({
       ...fullData,
       unitEconomics: {
-        groupTagKey: 'app',
-        entries: [{ key: 'checkout-api', monthlyCost: 500, resourceCount: 3, shareOfTaggedTotal: 1 }],
+        groupTagKey: 'app', month: '2026-08', currency: 'USD', ledgerQueriesComplete: true,
+        entries: [{ key: 'checkout-api', monthlyCost: 500, resourceCount: 3, billedResourceCount: 3, shareOfTaggedTotal: 1 }],
+        totalGroups: 1,
         taggedMonthlyCost: 500,
         untaggedMonthlyCost: 100,
         untaggedResourceCount: 2,
+        missingCostResourceCount: 0,
+        conflictingTagResourceCount: 0,
+        conflictingTagBilledCost: 0,
+        unmatchedBilledResourceCount: 0,
+        unmatchedBilledCost: 0,
+        ledgerMonthlyCost: 600,
         summary: 'R$ 500,00/mês atribuídos via tag "app".',
       },
     });
 
-    expect(html).toContain('Unit Economics');
+    expect(html).toContain('Custos por Tags Atuais');
     expect(html).toContain('"groupTagKey":"app"');
   });
 

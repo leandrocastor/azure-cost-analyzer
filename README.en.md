@@ -75,7 +75,7 @@ HTML defaults to `azure-cost-investigation.html`; JSON goes to stdout unless `--
 - **Forgotten Non-Production Environments Detector**: identifies dev/test/staging resources (by name or environment tag) with a confirmed age via Resource Graph and real billed cost, to catch what is not idle but also should not still exist
 - **Cost Anomalies with Root Cause**: on top of flagging a statistically abnormal month, it pinpoints which service or resource group was mostly responsible for the deviation, reusing the same cost breakdown already fetched
 - **Tag Governance Report**: owner, environment, and cost center tag coverage for resources observed by detectors, ranked by subscription and resource group; not a complete inventory
-- **Unit Economics**: real billed cost grouped by application/customer/project (via tags already in use in the environment), shown only when that tagging convention exists
+- **Costs by current tags**: observed resource costs grouped by application/customer/project in the available inventory, with explicit coverage gaps
 - **FinOps Maturity Score**: a 0 to 100 score (with fixed, documented weights) summarizing cost optimization, owner tagging, environment/cost-center tagging, and aging/forgotten resource control into a single executive metric
 - **Safe remediation playbooks**: every remediation plan now includes an impact analysis, a success criterion, and a "when not to run" rule, in addition to pre-checks, apply steps, and rollback
 - Prioritized optimization recommendations with heuristic, risk, and effort scoring. The legacy `roi` field is a priority score, not financial ROI.
@@ -431,9 +431,11 @@ Trend analysis already flagged when a month fell outside the statistical pattern
 
 This analysis measures owner, environment, and cost-center tags on **resources observed by the detectors**, including non-idle resources. It is not a full subscription inventory: unsupported types and collection failures may be missing. The ranking separates resource groups by subscription; when a subscription cannot be identified, resources are not grouped as if they shared the same scope. `--owner-tags` also configures owner keys for governance and maturity; empty values do not count as populated tags.
 
-#### Unit Economics
+#### Costs by current tags
 
-When the environment already uses a tagging convention to identify an application, customer, or project (`app`, `customer`, `project`, and common variations), the report groups real billed cost by that tag, showing how much each business unit costs per month and its share of the tagged cost. This section **only appears when that tagging convention already exists in the tenant** — it is never inferred from resource names, to avoid attributing cost to the wrong unit.
+When detectors find application, customer, or project tags (`app`, `customer`, `project`, and common variations), the report joins **current tags** to resource-cost rows from the latest closed queried month. This is neither cost per business unit nor historical tag attribution: tags may have changed since billing. Use `--business-metrics` for cost per outcome using historical tags.
+
+The inventory is partial and the resource query excludes charges without a `ResourceId`. The report separates costs with IDs outside the inventory, conflicting tags, and resources without a cost row for the month; a missing row **does not prove zero cost**. Failed queries leave coverage partial. Negative adjustments are retained; negative tagged amounts prevent potentially misleading percentage shares. Values use floating-point numbers and are rounded for display; they are not an accounting reconciliation. In JSON, unobserved cost or share is `null`; only the top 15 groups are shown, while totals cover all observed groups.
 
 #### Cost Efficiency per Business Outcome
 

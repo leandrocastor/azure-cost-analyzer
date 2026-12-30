@@ -495,7 +495,11 @@ export default class ExportCommand extends Command {
         ownerTagKeys && ownerTagKeys.length > 0 ? ownerTagKeys : undefined,
       ).buildReport(inventory, { detectorCoverageComplete });
 
-      const unitEconomics = new UnitEconomicsService().build(inventory, mergedLedger);
+      const unitEconomics = new UnitEconomicsService().build(inventory, mergedLedger, {
+        ledgerQueriesComplete:
+          analyzedSubscriptions.length === subscriptions.length &&
+          resourceLedgers.length === subscriptions.length,
+      });
 
       const maturityScore = new FinOpsMaturityScoreService().build({
         waf,

@@ -78,7 +78,7 @@ O HTML padrão é `azure-cost-investigation.html`; JSON vai para stdout quando `
 - **Detector de Ambientes Não Produtivos Esquecidos**: identifica recursos de dev/test/homologação/staging (por nome ou tag de ambiente) com idade confirmada via Resource Graph e custo faturado real, para achar o que não é ocioso mas também não deveria mais existir
 - **Anomalias de Custo com Causa Raiz**: além de detectar o mês fora do padrão estatístico, aponta qual serviço ou resource group foi o principal responsável pelo desvio, reaproveitando os mesmos dados de custo já buscados
 - **Relatório de Governança de Tags**: cobertura de tags de responsável, ambiente e centro de custo nos recursos observados pelos detectores, com ranking por assinatura e resource group; não é inventário completo
-- **Unit Economics**: custo faturado real agrupado por aplicação/cliente/projeto (via tags já em uso no ambiente), aparecendo apenas quando essa convenção de tags existe
+- **Custos por tags atuais**: valores observados por recurso agrupados por aplicação/cliente/projeto no inventário disponível, com lacunas de cobertura explícitas
 - **FinOps Maturity Score**: nota de 0 a 100 (com pesos fixos e documentados) que resume otimização de custos, tagging de responsável, tagging de ambiente/centro de custo e controle de recursos envelhecidos/esquecidos em um único indicador executivo
 - **Playbooks seguros de remediação**: cada plano de remediação inclui análise de impacto, critério de sucesso e quando não executar a ação, além de pré-checagem, aplicação e rollback
 - Recomendações de otimização priorizadas com pontuação heurística, risco e esforço. O campo legado `roi` é uma pontuação de prioridade, não ROI financeiro.
@@ -442,9 +442,11 @@ A análise de tendência já apontava quando um mês fugia do padrão estatísti
 
 Esta análise mede tags de responsável, ambiente e centro de custo nos **recursos observados pelos detectores**, incluindo recursos não ociosos. Não é um inventário completo da assinatura: tipos não suportados e falhas de coleta podem ficar de fora. O ranking separa resource groups por assinatura; quando a assinatura não pode ser identificada, os recursos não são agrupados como se pertencessem ao mesmo escopo. `--owner-tags` configura as chaves de responsável também para governança e maturidade; valores vazios não contam como tags preenchidas.
 
-#### Unit Economics
+#### Custos por tags atuais
 
-Quando o ambiente já usa uma convenção de tags para identificar aplicação, cliente ou projeto (`app`, `customer`, `project`, entre variações comuns), o relatório agrupa o custo faturado real por essa tag, mostrando quanto cada unidade de negócio custa por mês e qual fatia do custo etiquetado ela representa. Essa seção **só aparece quando essa convenção de tags já existe no tenant** — nunca é inferida a partir de nomes de recursos, para não arriscar atribuir custo à unidade errada.
+Quando os detectores encontram tags de aplicação, cliente ou projeto (`app`, `customer`, `project`, entre outras), o relatório cruza **tags atuais** com linhas de custo por recurso no último mês fechado consultado. Isso não é custo por unidade de negócio, nem uma atribuição histórica por tag: a tag pode ter mudado desde a cobrança. Para custo por resultado com tags históricas, use `--business-metrics`.
+
+O inventário é parcial e a consulta por recurso não inclui cobranças sem `ResourceId`. O relatório separa valores com ID fora do inventário, tags conflitantes e recursos sem linha de custo no mês; ausência de linha **não comprova custo zero**. Consultas falhas deixam a cobertura como parcial. Ajustes negativos são preservados; valores negativos entre recursos etiquetados impedem calcular percentuais de participação potencialmente enganosos. Os valores usam números de ponto flutuante, com arredondamento na apresentação; não substituem conciliação contábil. No JSON, custo ou participação sem observação aparecem como `null`; somente os 15 maiores grupos são exibidos, enquanto os totais consideram todos os grupos observados.
 
 #### Eficiência de Custo por Resultado
 

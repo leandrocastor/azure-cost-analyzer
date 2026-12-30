@@ -76,17 +76,17 @@ export const REPORT_CLIENT_SCRIPT = `
 
       // Usa o formatador nativo da moeda retornada pelo Azure. Se o código não for
       // reconhecido pelo runtime, cai para o número puro prefixado com o código.
-      function currencyFormatter(digits) {
+      function currencyFormatter(digits, currency = CURRENCY) {
         try {
           return new Intl.NumberFormat('pt-BR', {
             style: 'currency',
-            currency: CURRENCY,
+            currency: currency,
             minimumFractionDigits: digits,
             maximumFractionDigits: digits,
           });
         } catch (err) {
           return {
-            format: (n) => CURRENCY + ' ' + n.toLocaleString('pt-BR', {
+            format: (n) => currency + ' ' + n.toLocaleString('pt-BR', {
               minimumFractionDigits: digits,
               maximumFractionDigits: digits,
             }),
@@ -446,25 +446,37 @@ export const REPORT_CLIENT_SCRIPT = `
 
       function renderUnitEconomics() {
         const data = REPORT.unitEconomics;
-        if (!data || !(data.entries || []).length) return;
+        if (!data) return;
         document.getElementById('unit-economics-section').hidden = false;
+        const unitFormatter = currencyFormatter(2, data.currency);
+        const unitSmallFormatter = currencyFormatter(6, data.currency);
+        const fmtUnit = (value) => {
+          if (typeof value !== 'number' || !Number.isFinite(value)) return 'Não observado';
+          if (value !== 0 && Math.abs(value) < 0.0000005) {
+            return esc(value.toExponential(6) + ' ' + data.currency);
+          }
+          return esc((value !== 0 && Math.abs(value) < 0.01 ? unitSmallFormatter : unitFormatter).format(value));
+        };
 
-        const rows = data.entries.map(function (item) {
+        const rows = (data.entries || []).map(function (item) {
           return '<tr>'
             + '<td><strong>' + esc(item.key) + '</strong></td>'
-            + '<td>' + fmtFull(item.monthlyCost) + '</td>'
-            + '<td>' + item.resourceCount + '</td>'
-            + '<td>' + (item.shareOfTaggedTotal * 100).toFixed(1) + '%</td>'
+            + '<td>' + fmtUnit(item.monthlyCost) + '</td>'
+            + '<td>' + item.billedResourceCount + ' de ' + item.resourceCount + '</td>'
+            + '<td>' + (item.shareOfTaggedTotal == null ? 'Não calculada' : (item.shareOfTaggedTotal * 100).toFixed(1) + '%') + '</td>'
             + '</tr>';
         }).join('');
 
         document.getElementById('unit-economics-body').innerHTML =
           '<div class="inaction-kpis">'
-          + '<div class="inaction-kpi"><span>' + fmtFull(data.taggedMonthlyCost) + '</span><small>custo/mês atribuído por "' + esc(data.groupTagKey) + '"</small></div>'
-          + '<div class="inaction-kpi"><span>' + fmtFull(data.untaggedMonthlyCost) + '</span><small>custo/mês sem essa tag (' + data.untaggedResourceCount + ' recursos)</small></div>'
+          + '<div class="inaction-kpi"><span>' + fmtUnit(data.taggedMonthlyCost) + '</span><small>custo observado com tag atual "' + esc(data.groupTagKey) + '"</small></div>'
+          + '<div class="inaction-kpi"><span>' + fmtUnit(data.untaggedMonthlyCost) + '</span><small>custo observado sem essa tag (' + data.untaggedResourceCount + ' recursos)</small></div>'
+          + '<div class="inaction-kpi"><span>' + fmtUnit(data.unmatchedBilledCost) + '</span><small>custo com ID fora do inventário (' + data.unmatchedBilledResourceCount + ' recursos)</small></div>'
+          + '<div class="inaction-kpi"><span>' + fmtUnit(data.conflictingTagBilledCost) + '</span><small>custo com tags conflitantes (' + data.conflictingTagResourceCount + ' recursos)</small></div>'
           + '</div>'
           + '<p class="muted">' + esc(data.summary) + '</p>'
-          + '<div class="table-scroll"><table><thead><tr><th>' + esc(data.groupTagKey) + '</th><th>Custo/mês</th><th>Recursos</th><th>% do custo etiquetado</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+          + '<p class="muted">' + data.missingCostResourceCount + ' recurso(s) do inventário sem linha de custo no mês; não são presumidos gratuitos. Saldo por IDs consultados: ' + fmtUnit(data.ledgerMonthlyCost) + '. Mostrando ' + (data.entries || []).length + ' de ' + data.totalGroups + ' grupo(s). Percentuais não são calculados quando há valores negativos entre recursos etiquetados ou total etiquetado não positivo.</p>'
+          + (rows ? '<div class="table-scroll"><table><thead><tr><th>' + esc(data.groupTagKey) + '</th><th>Custo observado</th><th>Com custo observado / recursos</th><th>% do custo observado com tag</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="muted">Nenhum grupo com tag consistente no inventário observado.</p>');
       }
 
       function renderBusinessOutcomeLedger() {
@@ -1584,9 +1596,9 @@ export const generateStaticReport = (data: StaticReportData): string => {
       </section>
 
       <section id="unit-economics-section" hidden>
-        <h2>Unit Economics</h2>
+        <h2>Custos por Tags Atuais</h2>
         <div class="card">
-          <p class="section-hint">Custo faturado real agrupado pela tag de aplicação/cliente/projeto em uso no ambiente (ex.: app, customer, project), permitindo enxergar quanto cada unidade de negócio custa por mês. Aparece apenas quando essa convenção de tags já existe no ambiente — nunca é inferida ou inventada.</p>
+          <p class="section-hint">Custos observados por recurso no último mês fechado consultado, agrupados pelas tags atuais de aplicação/cliente/projeto. Não é custo por unidade de negócio nem inventário completo; valores visuais são arredondados.</p>
           <div id="unit-economics-body"></div>
         </div>
       </section>
