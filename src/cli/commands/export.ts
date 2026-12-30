@@ -112,9 +112,9 @@ const mergeCostSummaries = (summaries: CostSummary[]): CostSummary => {
  * detector can look up billed cost regardless of which subscription a
  * resource belongs to.
  */
-const mergeResourceLedgers = (ledgers: ResourceCostLedger[]): ResourceCostLedger => {
+const mergeResourceLedgers = (ledgers: ResourceCostLedger[], currency: string): ResourceCostLedger => {
   const merged: ResourceCostLedger = {
-    currency: ledgers[0]?.currency ?? 'USD',
+    currency,
     months: [...new Set(ledgers.flatMap((ledger) => ledger.months))].sort(),
     coveredMonths: [
       ...new Set(ledgers.flatMap((ledger) => ledger.coveredMonths ?? ledger.months)),
@@ -367,13 +367,19 @@ export default class ExportCommand extends Command {
               startDate.toISOString().slice(0, 10),
               endDate.toISOString().slice(0, 10),
             );
-            const ledger =
-              Object.keys(queriedLedger.resources).length === 0 && subscriptionBillingCurrency
-                ? { ...queriedLedger, currency: subscriptionBillingCurrency }
-                : queriedLedger;
-            if (subscriptionBillingCurrency && ledger.currency !== subscriptionBillingCurrency) {
-              throw new Error(`Billing currencies do not match: ${subscriptionBillingCurrency} and ${ledger.currency}.`);
+            if (!subscriptionBillingCurrency) {
+              throw new Error('Billing currency could not be confirmed.');
             }
+            if (queriedLedger.currency !== null && queriedLedger.currency !== subscriptionBillingCurrency) {
+              throw new Error(`Billing currencies do not match: ${subscriptionBillingCurrency} and ${queriedLedger.currency}.`);
+            }
+            if (queriedLedger.currency === null && Object.keys(queriedLedger.resources).length > 0) {
+              throw new Error('Resource costs were returned without a confirmed billing currency.');
+            }
+            const ledger: ResourceCostLedger = {
+              ...queriedLedger,
+              currency: queriedLedger.currency ?? subscriptionBillingCurrency,
+            };
             resourceLedgers.push(ledger);
             resourceLedgersBySubscription.set(subscription.id.toLowerCase(), ledger);
 
@@ -475,7 +481,7 @@ export default class ExportCommand extends Command {
         detectorCoverageComplete,
       });
 
-      const mergedLedger = mergeResourceLedgers(resourceLedgers);
+      const mergedLedger = mergeResourceLedgers(resourceLedgers, costs.currency);
 
       const aging = new AgingDetectorService(ownerTagKeys && ownerTagKeys.length > 0 ? ownerTagKeys : undefined).detect(
         inventory,

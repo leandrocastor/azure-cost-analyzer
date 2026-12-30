@@ -20,6 +20,42 @@ vi.mock('@azure/arm-costmanagement', async (importOriginal) => {
 });
 
 describe('Cost Management pagination through the real SDK pipeline', () => {
+  it('distinguishes an empty resource response from currency on an unassigned charge', async () => {
+    let calls = 0;
+    transport.sendRequest.mockImplementation(async (request: { headers: unknown }) => ({
+      request,
+      status: 200,
+      headers: request.headers,
+      bodyAsText: JSON.stringify({
+        properties: {
+          columns: [
+            { name: 'PreTaxCost', type: 'Number' },
+            { name: 'UsageDate', type: 'Number' },
+            { name: 'ResourceId', type: 'String' },
+            { name: 'Currency', type: 'String' },
+          ],
+          rows: calls++ === 0 ? [[25, 20260201, null, 'BRL']] : [],
+        },
+      }),
+    }));
+    const service = new CostAnalyzerService(
+      {
+        getCredential: () => ({
+          getToken: async () => ({ token: 'synthetic-test-token', expiresOnTimestamp: Date.now() + 3600000 }),
+        }),
+        executeWithRetry: async <T>(operation: () => Promise<T>): Promise<T> => operation(),
+      } as never,
+      new QpuLimiter({ windows: [], sleep: async () => undefined }),
+    );
+
+    expect(await service.queryResourceCosts('sub', '2026-02-01', '2026-02-28')).toMatchObject({
+      currency: 'BRL', resources: {},
+    });
+    expect(await service.queryResourceCosts('sub', '2026-03-01', '2026-03-31')).toMatchObject({
+      currency: null, resources: {},
+    });
+  });
+
   it('discards the first page when the SDK receives a continuation without rows', async () => {
     const endpoint =
       'https://management.azure.com/subscriptions/sub/providers/Microsoft.CostManagement/query';

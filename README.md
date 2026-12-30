@@ -346,16 +346,15 @@ cost-analyzer detect --resource-type app-service-plan
 
 #### Conciliação com o custo realmente faturado
 
-A detecção de ociosidade raciocina sobre utilização e preço de lista, o que é uma **projeção** do que o recurso custaria. O Cost Management sabe o que ele **de fato custou**. Quando os dois divergem, a fatura vence:
+A detecção de ociosidade usa utilização e preço de lista, uma **projeção**. A conciliação usa custos históricos observados no Cost Management, que podem ser atualizados posteriormente:
 
-| Situação na fatura | O que o relatório faz |
+| Evidência de custo | O que o relatório faz |
 | --- | --- |
-| Recurso nunca gerou custo no período | O achado é **descartado**. É o caso de um App Service no tier F1 (Free): não há economia a capturar |
-| Recurso gerou custo antes, mas parou | O achado é **mantido e explicitado**: "sem custo faturado desde maio de 2026, quando custou R$ 210,50". A economia vai a zero, porque não há nada a recuperar daqui para frente |
-| Recurso ainda gera custo | A economia estimada é **limitada ao valor realmente faturado** no mês mais recente. Nenhuma ação pode economizar mais do que o recurso custa |
-| Recurso ausente dos dados de custo | A estimativa é mantida, mas marcada como **não confirmada pela fatura**, com a confiança reduzida |
+| Custo positivo observado para todas as unidades no último mês completo | Limita a estimativa ao custo histórico observado; isso não confirma economia futura |
+| Custo ausente, zero, residual ou ajuste negativo | Mantém a estimativa como **não confirmada**, sem presumir que o recurso seja gratuito ou que a cobrança tenha cessado |
+| Consulta por recurso indisponível ou moeda divergente do resumo | Não usa o ledger para conciliação e registra aviso de cobertura parcial |
 
-Cada achado exibe o custo mês a mês, de modo que a evolução da cobrança fica visível em vez de escondida atrás de um único número estimado.
+Quando a consulta por recurso não retorna linhas, ela não confirma moeda: `queryResourceCosts` retorna `currency: null`. Na exportação, somente nesse caso usa-se a moeda confirmada pelo resumo da mesma assinatura. Linhas sem `ResourceId` não são atribuídas a recursos, mas sua moeda observada ainda é validada; moedas divergentes não são convertidas nem substituídas. Essa mudança no tipo de retorno afeta integrações diretas com o serviço.
 
 #### Base documental de cada recomendação
 
