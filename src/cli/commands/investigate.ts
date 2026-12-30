@@ -14,7 +14,8 @@ export default class InvestigateCommand extends Command {
   public static override flags = {
     input: Flags.string({
       char: 'i',
-      description: 'FOCUS CSV path; repeat --input for multiple files/partitions.',
+      description:
+        'FOCUS CSV path; repeat --input for multiple files/partitions (up to 250,000 selected rows).',
       multiple: true,
       exclusive: ['demo'],
     }),
