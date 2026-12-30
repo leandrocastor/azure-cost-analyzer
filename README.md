@@ -306,6 +306,8 @@ A seleção usa a data de início mais recente não futura para cada combinaçã
 
 Para VMs, o preço de lista é filtrado pelo tamanho e pelo sistema operacional Windows ou Linux informado no disco do SO; o produto selecionado aparece na evidência. Sem tamanho ou SO reconhecido, ou com prioridade Spot/Low ou licenciamento especial informado, a estimativa é heurística. A seleção não valida a imagem, todas as licenças de software ou o contrato; confira esses dados antes de tomar decisões.
 
+Para discos gerenciados, o preço de lista seleciona o produto correto e considera a camada de desempenho configurada no Premium SSD. Configurações compartilhadas ou com bursting sob demanda, tamanhos e camadas não reconhecidos usam heurística. Essa projeção cobre apenas o medidor de capacidade: operações, snapshots e eventual ausência de cobrança em discos vazios não são comprovados. Para VMs desalocadas, se algum disco referenciado faltar no inventário, a soma parcial não é apresentada como preço de lista.
+
 Cada achado carrega a evidência que o sustenta:
 
 | Campo | Significado |
@@ -325,7 +327,7 @@ Um relatório de FinOps só é útil se cada achado resistir ao contraditório d
 | Situação | Como é tratada |
 | --- | --- |
 | Disco anexado a uma VM desligada | **Não** é órfão. O Azure marca esse disco como `Reserved`, e apenas `Unattached` é considerado órfão |
-| VM desligada (`deallocated`) | Não é sugerida para desligar (o compute já custa zero). Vira o achado "VM desligada com discos ainda cobrados", com economia calculada pelo preço real dos discos |
+| VM desligada (`deallocated`) | Não é sugerida para desligar (o compute já custa zero). Discos referenciados são investigados com preço de lista ou heurística, sem confirmar cobrança ou economia futura |
 | Recurso sem amostras de métrica | Ignorado. Uma série vazia significa "nunca medido" — recurso recém-criado, tier que não emite a métrica ou falta de Monitoring Reader — e não "ocioso". São exigidas ao menos 3 amostras |
 | Public IP Basic dinâmico | Ignorado: não é cobrado |
 | Load Balancer Basic | Ignorado: não é cobrado |

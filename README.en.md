@@ -295,6 +295,8 @@ Selection uses the latest non-future start date for each meter, product, and SKU
 
 VM list prices are filtered by size and the Windows or Linux operating system reported on the OS disk; the selected product is included in the evidence. Missing size or recognized OS, Spot/Low priority, or explicitly configured special licensing results in a heuristic estimate. Selection does not validate images, all software licensing, or contracts; check these before making decisions.
 
+For managed disks, list pricing selects the matching product and considers the configured Premium SSD performance tier. Shared disks, on-demand bursting, and unrecognized sizes or tiers use a heuristic. This projects only the capacity meter: operations, snapshots, and whether an empty disk is actually billed are not established. For deallocated VMs, a partial sum is never presented as a list price when referenced disks are missing from the inventory.
+
 Every finding carries the evidence behind it:
 
 | Field | Meaning |
@@ -314,7 +316,7 @@ A FinOps report is only useful when every finding survives pushback from the inf
 | Situation | How it is handled |
 | --- | --- |
 | Disk attached to a stopped VM | **Not** an orphan. Azure marks it as `Reserved`; only `Unattached` counts as orphaned |
-| Stopped (`deallocated`) VM | Never suggested for shutdown (compute already costs zero). It becomes the "stopped VM with disks still billed" finding, priced from the real disk cost |
+| Stopped (`deallocated`) VM | Never suggested for shutdown (compute already costs zero). Referenced disks are investigated using list prices or heuristics, without confirming charges or future savings |
 | Resource with no metric samples | Skipped. An empty series means "never measured" — newly created resource, tier that does not emit the metric, or missing Monitoring Reader — not "idle". At least 3 samples are required |
 | Basic dynamic public IP | Skipped: not billed |
 | Basic Load Balancer | Skipped: not billed |
