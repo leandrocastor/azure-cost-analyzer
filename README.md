@@ -302,7 +302,9 @@ Quando disponível, o preço para estimar cada achado é obtido na [Azure Retail
 
 A consulta considera somente medidores com moeda e região correspondentes e unidades temporais simples (hora, dia ou mês), não preços por GB ou outras unidades de consumo. O limite é de cinco páginas por consulta: se houver mais resultados ou a resposta for inválida, nenhum preço parcial é usado e a estimativa recorre à base heurística. O preço de lista e a heurística são projeções, não economias confirmadas nem limites superiores garantidos.
 
-Para VMs, o preço de lista é filtrado pelo tamanho e pelo sistema operacional Windows ou Linux informado no disco do SO; o produto selecionado aparece na evidência. Sem tamanho ou SO reconhecido, ou com prioridade Spot/Low ou licenciamento especial informado, a estimativa é heurística. A seleção não valida a vigência do preço, a imagem, licenças de software ou o contrato; confira esses dados antes de tomar decisões.
+A seleção usa a data de início mais recente não futura para cada combinação de medidor, produto e SKU; consultas individuais registram essa data na evidência. Datas ou identidades ausentes/inválidas, tarifas conflitantes ou com faixas de consumo não são usadas como preço fixo; quando não há preço elegível, aplica-se a heurística. A API não informa data final, portanto a seleção não comprova que a tarifa continua aplicável. O cache é revalidado na próxima data de início conhecida, mas não detecta preços novos publicados antes do fim do seu prazo de seis horas.
+
+Para VMs, o preço de lista é filtrado pelo tamanho e pelo sistema operacional Windows ou Linux informado no disco do SO; o produto selecionado aparece na evidência. Sem tamanho ou SO reconhecido, ou com prioridade Spot/Low ou licenciamento especial informado, a estimativa é heurística. A seleção não valida a imagem, todas as licenças de software ou o contrato; confira esses dados antes de tomar decisões.
 
 Cada achado carrega a evidência que o sustenta:
 
