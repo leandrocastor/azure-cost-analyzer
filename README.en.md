@@ -147,6 +147,8 @@ Four subscriptions with `--period 3` therefore consume 12 QPU and exhaust the 10
 
 To speed things up, lower `--period` or narrow the scope with `--subscription`.
 
+Paginated queries reject pages missing `columns` or `rows`, inconsistent structures and invalid continuation links. Partial results are not used or cached; export reports unavailable queries. A valid empty page contains `rows: []`.
+
 Any other command (`costs`, `detect`, `recommend`, `dashboard`) can be run the same way — just swap `export` for the desired command — but those commands require a single subscription (via `--subscription` or `AZURE_SUBSCRIPTION_ID`). The `export` command analyzes all accessible subscriptions unless `--subscription` is provided; `AZURE_SUBSCRIPTION_ID` does not restrict it.
 
 ## Configuration

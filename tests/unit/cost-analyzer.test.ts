@@ -296,6 +296,9 @@ describe('CostAnalyzerService', () => {
     undefined,
     { columns: [{ name: 'Currency' }, { name: 'PreTaxCost' }], rows: [['USD', 2]] },
     { columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }], rows: [[2]] },
+    { columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }] },
+    { rows: [] },
+    { columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }], rows: ['invalid'] },
   ])(
     'discards all results if a later page is absent or has an inconsistent schema',
     async (secondPage) => {
@@ -312,6 +315,50 @@ describe('CostAnalyzerService', () => {
       );
     },
   );
+
+  it.each(['summary', 'resources', 'history', 'tags'])(
+    'rejects incomplete first pages for %s without caching them',
+    async (kind) => {
+      usageMock.mockResolvedValue({ columns: [] });
+      const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+      const query = (): Promise<unknown> =>
+        kind === 'summary'
+          ? service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service')
+          : kind === 'resources'
+            ? service.queryResourceCosts('sub', '2026-01-01', '2026-01-31')
+            : kind === 'history'
+              ? service.getCostsByPeriod(1)
+              : service.queryCostsByTag('sub', '2026-01-01', '2026-01-31', 'app', ['a']);
+      await expect(query()).rejects.toThrow('incomplete page');
+      await expect(query()).rejects.toThrow('incomplete page');
+      expect(usageMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    undefined,
+    {},
+    { rows: [] },
+    { columns: [] },
+    { columns: [], rows: null },
+    { columns: [{ name: 'PreTaxCost' }, { name: 'PreTaxCost' }], rows: [[1, 2]] },
+    { columns: [{ name: '' }], rows: [[1]] },
+  ])('rejects malformed initial pages instead of inventing an empty result', async (page) => {
+    usageMock.mockResolvedValue(page);
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    await expect(service.queryResourceCosts('sub', '2026-01-01', '2026-01-31')).rejects.toThrow(
+      'partial results were discarded',
+    );
+  });
+
+  it.each(['', '   ', 42])('rejects an invalid continuation value %s', async (link) => {
+    usageMock.mockResolvedValue({ columns: [], rows: [], nextLink: link });
+    const service = new CostAnalyzerService(azureClient as never, qpuLimiter);
+    await expect(service.queryResourceCosts('sub', '2026-01-01', '2026-01-31')).rejects.toThrow(
+      'invalid continuation link',
+    );
+    expect(usageMock).toHaveBeenCalledTimes(1);
+  });
 
   it('does not cache a first page when a later request fails', async () => {
     const first = { columns: [{ name: 'PreTaxCost' }, { name: 'Currency' }], rows: [[10, 'USD']], nextLink: nextLink('next') };

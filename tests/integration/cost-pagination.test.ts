@@ -20,6 +20,41 @@ vi.mock('@azure/arm-costmanagement', async (importOriginal) => {
 });
 
 describe('Cost Management pagination through the real SDK pipeline', () => {
+  it('discards the first page when the SDK receives a continuation without rows', async () => {
+    const endpoint =
+      'https://management.azure.com/subscriptions/sub/providers/Microsoft.CostManagement/query';
+    const continuation = `${endpoint}?api-version=2025-03-01&$skiptoken=next`;
+    const columns = [
+      { name: 'PreTaxCost', type: 'Number' },
+      { name: 'Currency', type: 'String' },
+    ];
+    let calls = 0;
+    transport.sendRequest.mockImplementation(async (request: { headers: unknown }) => ({
+      request,
+      status: 200,
+      headers: request.headers,
+      bodyAsText: JSON.stringify({
+        properties: calls++ === 0
+          ? { columns, rows: [[100, 'USD']], nextLink: continuation }
+          : { columns },
+      }),
+    }));
+    const service = new CostAnalyzerService(
+      {
+        getCredential: () => ({
+          getToken: async () => ({ token: 'synthetic-test-token', expiresOnTimestamp: Date.now() + 3600000 }),
+        }),
+        executeWithRetry: async <T>(operation: () => Promise<T>): Promise<T> => operation(),
+      } as never,
+      new QpuLimiter({ windows: [], sleep: async () => undefined }),
+    );
+
+    await expect(service.queryCosts('sub', '2026-01-01', '2026-01-31', 'service')).rejects.toThrow(
+      'partial results were discarded',
+    );
+    expect(calls).toBe(2);
+  });
+
   it('POSTs every nextLink with the original serialized body, authentication and throttling control', async () => {
     const calls: {
       url: string;

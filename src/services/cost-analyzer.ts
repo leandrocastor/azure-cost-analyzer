@@ -798,32 +798,38 @@ export class CostAnalyzerService {
         },
         { maxAttempts: 8, maxDelayMs: 180_000 },
       );
-      if (!page) {
-        if (continuationUrl)
-          throw new Error(
-            'Cost Management returned an empty continuation response; partial results were discarded.',
-          );
-        return combined;
+      if (!page || !Array.isArray(page.columns) || !Array.isArray(page.rows)) {
+        throw new Error(
+          'Cost Management returned an incomplete page; partial results were discarded.',
+        );
       }
-      const names = (page.columns ?? []).map((column) => column.name ?? '');
+      const names = page.columns.map((column) => column?.name ?? '');
       if (columnNames && JSON.stringify(names) !== JSON.stringify(columnNames)) {
         throw new Error(
           'Cost Management changed columns between pages; partial results were discarded.',
         );
       }
       if (
-        (page.rows?.length ?? 0) > 0 &&
-        (names.length === 0 || page.rows!.some((row) => row.length !== names.length))
+        page.rows.length > 0 &&
+        (names.some((name) => typeof name !== 'string' || name.trim().length === 0) ||
+          new Set(names).size !== names.length ||
+          names.length === 0 ||
+          page.rows.some((row) => !Array.isArray(row) || row.length !== names.length))
       ) {
         throw new Error(
           'Cost Management returned malformed paginated rows; partial results were discarded.',
         );
       }
       columnNames = names;
-      combined.columns = page.columns ?? [];
-      for (const row of page.rows ?? []) combined.rows!.push(row);
+      combined.columns = page.columns;
+      for (const row of page.rows) combined.rows!.push(row);
       continuationUrl = undefined;
-      if (page.nextLink) {
+      if (page.nextLink != null) {
+        if (typeof page.nextLink !== 'string' || !page.nextLink.trim()) {
+          throw new Error(
+            'Cost Management returned an invalid continuation link; partial results were discarded.',
+          );
+        }
         let next: URL;
         try {
           next = new URL(page.nextLink, endpoint);
