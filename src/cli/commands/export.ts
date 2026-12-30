@@ -158,7 +158,7 @@ export default class ExportCommand extends Command {
     compare: Flags.string({
       char: 'c',
       description:
-        'Path to a previous report (HTML or JSON) for cost diff and per-resource billed-cost tracking on resolved findings.',
+        'Path to a previous report (HTML or JSON) for cost diff and billed-cost tracking on findings not observed again.',
     }),
     'owner-tags': Flags.string({
       description:

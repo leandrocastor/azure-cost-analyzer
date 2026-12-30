@@ -693,8 +693,8 @@ export const REPORT_CLIENT_SCRIPT = `
         }).join('');
 
         const table = rows
-          ? '<div class="table-scroll"><table><thead><tr><th>Recurso resolvido</th><th>Resultado</th><th>Fatura-base</th><th>Fatura posterior</th><th>Redução/mês</th><th>Leitura</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-          : '<div class="empty">Nenhum recurso foi resolvido desde o relatório anterior.</div>';
+          ? '<div class="table-scroll"><table><thead><tr><th>Recurso não observado novamente</th><th>Resultado</th><th>Fatura-base</th><th>Fatura posterior</th><th>Redução/mês</th><th>Leitura</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : '<div class="empty">Nenhum achado anterior deixou de ser observado nesta execução.</div>';
 
         document.getElementById('value-ledger-body').innerHTML =
           '<div class="inaction-kpis">'
@@ -702,10 +702,10 @@ export const REPORT_CLIENT_SCRIPT = `
             return '<div class="inaction-kpi"><span>' + fmtItem(entry[1], entry[0]) + '</span><small>redução mensal observada</small></div>';
           }).join('')
           + '<div class="inaction-kpi"><span>' + data.verifiedCount + '</span><small>reduções confirmadas por recurso</small></div>'
-          + '<div class="inaction-kpi"><span>' + data.unmeasuredCount + '</span><small>resoluções sem medição conclusiva</small></div>'
+          + '<div class="inaction-kpi"><span>' + data.unmeasuredCount + '</span><small>achados sem redução mensurada</small></div>'
           + '</div>'
           + '<p class="muted">' + esc(data.summary) + '</p>'
-          + '<p class="muted">Comparação entre meses fechados com buffer de 7 dias para atualização da fatura. A redução observada confirma a variação do custo do recurso, não que a recomendação tenha sido sua causa.</p>'
+          + '<p class="muted">Comparação entre meses fechados com buffer de 7 dias para atualização da fatura. Ausência do achado não comprova resolução; redução observada não prova causalidade.</p>'
           + table;
       }
 
@@ -754,9 +754,9 @@ export const REPORT_CLIENT_SCRIPT = `
             + '<td>' + resources(initiative.sourceResourceIds) + '</td>'
             + '<td>' + resources(initiative.destinationResourceIds) + '</td>'
             + '<td>' + (item.baselineMonth ? esc(item.baselineMonth) + '<br>' + money(item.baselineTotalSpend, item.currency) + '<br><span class="muted">'
-              + Number(item.baselineVolume).toLocaleString('pt-BR') + ' ' + esc(initiative.unit) + ' · ' + money(item.baselineCostPerUnit, item.currency) + '/un.</span>' : '—') + '</td>'
+              + (item.baselineVolume == null ? '—' : Number(item.baselineVolume).toLocaleString('pt-BR')) + ' ' + esc(initiative.unit) + ' · ' + money(item.baselineCostPerUnit, item.currency) + '/un.</span>' : '—') + '</td>'
             + '<td>' + (item.observedMonth ? esc(item.observedMonth) + '<br>' + money(item.observedTotalSpend, item.currency) + '<br><span class="muted">'
-              + Number(item.observedVolume).toLocaleString('pt-BR') + ' ' + esc(initiative.unit) + ' · ' + money(item.observedCostPerUnit, item.currency) + '/un.</span>' : '—') + '</td>'
+              + (item.observedVolume == null ? '—' : Number(item.observedVolume).toLocaleString('pt-BR')) + ' ' + esc(initiative.unit) + ' · ' + money(item.observedCostPerUnit, item.currency) + '/un.</span>' : '—') + '</td>'
             + '<td>' + (item.costPerUnitChangePercent == null ? '—' : (item.costPerUnitChangePercent > 0 ? '+' : '') + item.costPerUnitChangePercent.toFixed(2) + '%') + '</td>'
             + '<td>' + money(item.sourceSpendReduction, item.currency) + '</td>'
             + '<td>' + money(item.destinationSpendChange, item.currency) + '</td>'
@@ -1646,7 +1646,7 @@ export const generateStaticReport = (data: StaticReportData): string => {
       <section id="value-ledger-section" hidden>
         <h2>FinOps Value Ledger · Economia observada</h2>
         <div class="card">
-          <p class="section-hint">Acompanha recursos resolvidos e compara o custo faturado por recurso entre meses fechados. O valor só é confirmado quando há redução real na fatura; isso comprova a variação, não a causalidade da ação.</p>
+          <p class="section-hint">Compara custos de recursos cujos achados não foram observados novamente. Ausência não comprova resolução; a redução observada não prova causalidade.</p>
           <div id="value-ledger-body"></div>
         </div>
       </section>

@@ -44,6 +44,7 @@ const ledger = (resources: ResourceCostLedger['resources']): ResourceCostLedger 
   currency: 'USD',
   months: ['2026-06', '2026-08', '2026-09'],
   coveredMonths: ['2026-06', '2026-08', '2026-09'],
+  completeMonths: ['2026-06', '2026-08', '2026-09'],
   resources,
 });
 
@@ -139,7 +140,7 @@ describe('InitiativeLedgerService', () => {
       outcomes([{ period: '2026-06', quantity: 100 }]),
       new Map([
         ['sub-a', ledger({ [sourceId.toLowerCase()]: { '2026-06': 100 } })],
-        ['sub-b', ledger({ [destinationId.toLowerCase()]: {} })],
+        ['sub-b', ledger({ [destinationId.toLowerCase()]: { '2026-06': 0 } })],
       ]),
       '2026-10-16T12:00:00.000Z',
     );
@@ -178,6 +179,39 @@ describe('InitiativeLedgerService', () => {
     expect(adjusted.items[0]?.status).toBe('billing_adjustment');
   });
 
+  it.each(['2026-06', '2026-09'])(
+    'does not infer zero when a declared resource lacks a row in %s',
+    (missingMonth) => {
+      const values: Record<string, number> = { '2026-06': 0, '2026-09': 20 };
+      delete values[missingMonth];
+      const result = service.build([initiative], outcomes([
+        { period: '2026-06', quantity: 100 },
+        { period: '2026-09', quantity: 120 },
+      ]), new Map([
+        ['sub-a', ledger({ [sourceId.toLowerCase()]: { '2026-06': 100, '2026-09': 50 } })],
+        ['sub-b', ledger({ [destinationId.toLowerCase()]: values })],
+      ]), '2026-10-16T12:00:00.000Z');
+      expect(result.items[0]?.status).toBe('billing_unavailable');
+      expect(result.items[0]?.netSpendReduction).toBeUndefined();
+      expect(result.items[0]?.explanation).toContain('ausência não comprova custo zero');
+      expect(result.evidenceIntegrity.billingCoverageChecks.every((check) => check.status === 'covered')).toBe(true);
+    },
+  );
+
+  it('does not compare a partially queried month even when each resource has a cost row', () => {
+    const partial = {
+      ...ledger({ [sourceId.toLowerCase()]: { '2026-06': 100, '2026-09': 50 } }),
+      completeMonths: ['2026-06'],
+    };
+    const result = service.build([{ ...initiative, destinationResourceIds: [] }], outcomes([
+      { period: '2026-06', quantity: 100 }, { period: '2026-09', quantity: 120 },
+    ]), new Map([['sub-a', partial]]), '2026-10-16T12:00:00.000Z');
+    expect(result.items[0]?.status).toBe('billing_unavailable');
+    expect(result.evidenceIntegrity.billingCoverageChecks).toContainEqual(
+      expect.objectContaining({ period: '2026-09', status: 'unavailable' }),
+    );
+  });
+
   it('marks unavailable business volume and absent baseline spend explicitly', () => {
     const noVolume = service.build(
       [initiative],
@@ -187,7 +221,7 @@ describe('InitiativeLedgerService', () => {
       ]),
       new Map([
         ['sub-a', ledger({ [sourceId.toLowerCase()]: { '2026-06': 100, '2026-09': 80 } })],
-        ['sub-b', ledger({ [destinationId.toLowerCase()]: {} })],
+        ['sub-b', ledger({ [destinationId.toLowerCase()]: { '2026-06': 0, '2026-09': 0 } })],
       ]),
       '2026-10-16T12:00:00.000Z',
     );
@@ -201,7 +235,7 @@ describe('InitiativeLedgerService', () => {
       ]),
       new Map([
         ['sub-a', ledger({ [sourceId.toLowerCase()]: { '2026-06': 0, '2026-09': 0 } })],
-        ['sub-b', ledger({ [destinationId.toLowerCase()]: {} })],
+        ['sub-b', ledger({ [destinationId.toLowerCase()]: { '2026-06': 0, '2026-09': 0 } })],
       ]),
       '2026-10-16T12:00:00.000Z',
     );

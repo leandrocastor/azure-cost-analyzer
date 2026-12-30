@@ -131,6 +131,7 @@ export class InitiativeLedgerService {
         'Comparamos o último mês fechado antes da aplicação com o mês fechado mais recente posterior; sazonalidade e outras mudanças podem influenciar o resultado.',
         'Custos usam PreTaxCost e moedas não são convertidas; créditos ou ajustes negativos tornam o resultado não conclusivo.',
         'O ledger mede custo das unidades declaradas por unidade de negócio; custos indiretos não incluídos nesses IDs ficam fora do escopo.',
+        'A ausência de linha de custo de uma unidade em um mês não comprova custo zero e impede a comparação.',
       ],
     });
   }
@@ -166,7 +167,7 @@ export class InitiativeLedgerService {
           initiative,
           status: 'billing_unavailable',
           baselineMonth: baseline.period,
-          explanation: 'A cobertura mensal do Cost Management não inclui todas as unidades declaradas para a linha de base.',
+          explanation: 'Falta cobertura mensal ou linha de custo para alguma unidade declarada na linha de base; ausência não comprova custo zero.',
         };
       }
 
@@ -224,7 +225,7 @@ export class InitiativeLedgerService {
         status: 'billing_unavailable',
         baselineMonth: baseline.period,
         observedMonth: observed.period,
-        explanation: 'A cobertura mensal do Cost Management não inclui todas as assinaturas/unidades declaradas.',
+        explanation: 'Falta cobertura mensal ou linha de custo para alguma unidade declarada; ausência não comprova custo zero.',
       };
     }
     if (baselineCost.kind === 'multiple_currencies' || observedCost.kind === 'multiple_currencies' ||
@@ -367,7 +368,7 @@ export class InitiativeLedgerService {
 
     for (const subscriptionId of subscriptionIds) {
       const ledger = ledgersBySubscription.get(subscriptionId);
-      if (!ledger?.coveredMonths?.includes(month)) return { kind: 'unavailable' };
+      if (!ledger?.completeMonths?.includes(month)) return { kind: 'unavailable' };
       currencies.add(ledger.currency);
     }
     if (currencies.size > 1) return { kind: 'multiple_currencies' };
@@ -375,7 +376,8 @@ export class InitiativeLedgerService {
     for (const resourceId of resourceIds) {
       const subscriptionId = subscriptionIdFromResourceId(resourceId)!;
       const ledger = ledgersBySubscription.get(subscriptionId)!;
-      const amount = ledger.resources[resourceId.toLowerCase()]?.[month] ?? 0;
+      const amount = ledger.resources[resourceId.toLowerCase()]?.[month];
+      if (amount === undefined) return { kind: 'unavailable' };
       total += amount;
       if (amount < 0) hasAdjustment = true;
     }
@@ -400,7 +402,7 @@ const scopesForMonth = (
     period,
     side,
     subscriptionId,
-    status: ledgersBySubscription.get(subscriptionId)?.coveredMonths?.includes(period)
+    status: ledgersBySubscription.get(subscriptionId)?.completeMonths?.includes(period)
       ? 'covered' as const
       : 'unavailable' as const,
   }));

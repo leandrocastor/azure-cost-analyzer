@@ -13,8 +13,7 @@ const subscriptionIdFromResourceId = (resourceId: string): string | undefined =>
 
 /**
  * Measures invoice reductions for previously reported findings that are no
- * longer present. A reduction is only verified when both reports cover distinct,
- * settled months and the resource-level actual cost is available in both.
+ * longer observed. Absence does not prove that the finding was resolved.
  */
 export class SavingsRealizationService {
   public analyze(
@@ -81,10 +80,10 @@ export class SavingsRealizationService {
       unmeasuredCount,
       summary:
         verifiedCount > 0
-          ? `${verifiedCount} recurso(s) resolvido(s) tiveram redução observada na fatura, totalizando ${reductionSummary} por mês. A comparação confirma a variação de cobrança, mas não prova que a recomendação foi sua causa.`
+          ? `${verifiedCount} recurso(s) não observados novamente tiveram redução observada na fatura, totalizando ${reductionSummary} por mês. Isso não comprova resolução nem causalidade.`
           : items.length > 0
-            ? 'Há recomendações resolvidas, mas ainda não existe evidência comparável suficiente para confirmar redução de cobrança por recurso.'
-            : 'Nenhum achado de recurso foi resolvido desde o relatório anterior.',
+            ? 'Há achados não observados novamente, mas não existe evidência comparável suficiente para confirmar redução de cobrança por recurso.'
+            : 'Nenhum achado anterior deixou de ser observado nesta execução.',
     });
   }
 
@@ -106,12 +105,17 @@ export class SavingsRealizationService {
       currency,
     };
 
-    if (!baselineMonth || !previousBilled?.coveredMonths?.includes(baselineMonth)) {
+    if (
+      !baselineMonth ||
+      !previousBilled?.coveredMonths?.includes(baselineMonth) ||
+      !previousBilled.observedNonNegativeMonths?.includes(baselineMonth) ||
+      previousBilled.monthly[baselineMonth] === undefined
+    ) {
       return {
         ...base,
         status: 'baseline_unavailable',
         ...(baselineMonth ? { baselineMonth } : {}),
-        explanation: 'O relatório anterior não contém cobertura de fatura suficiente para o mês-base.',
+        explanation: 'O relatório anterior não comprova custo observado não negativo em todas as unidades de cobrança no mês-base.',
       };
     }
 
@@ -139,7 +143,7 @@ export class SavingsRealizationService {
     if (
       !currentMonth ||
       currentMonth <= baselineMonth ||
-      !ledger.coveredMonths?.includes(currentMonth)
+      !ledger.completeMonths?.includes(currentMonth)
     ) {
       return {
         ...base,
@@ -155,9 +159,19 @@ export class SavingsRealizationService {
     const billingIds = [...new Set(
       (idle.resource.billingResourceIds ?? [idle.resource.id]).map((id) => id.toLowerCase()),
     )];
-    const currentCosts = billingIds.map((id) => ledger.resources[id]?.[currentMonth] ?? 0);
-    const currentCost = currentCosts.reduce((sum, cost) => sum + cost, 0);
-    const hasAdjustments = currentCosts.some((cost) => cost < 0);
+    const currentCosts = billingIds.map((id) => ledger.resources[id]?.[currentMonth]);
+    if (billingIds.length === 0 || currentCosts.some((cost) => cost === undefined)) {
+      return {
+        ...base,
+        status: 'current_cost_unavailable',
+        baselineMonth,
+        currentMonth,
+        baselineCost,
+        explanation: 'Não há linha de custo no mês posterior para todas as unidades de cobrança; ausência não comprova custo zero.',
+      };
+    }
+    const currentCost = currentCosts.reduce<number>((sum, cost) => sum + cost!, 0);
+    const hasAdjustments = currentCosts.some((cost) => cost! < 0);
 
     if (baselineCost <= 0) {
       return {

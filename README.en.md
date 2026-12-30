@@ -269,9 +269,9 @@ cost-analyzer export --period 3 --output ./report-august.html
 cost-analyzer export --period 3 --output ./report-september.html --compare ./report-august.html
 ```
 
-The report then shows the total variation, the largest movements by service and resource group, and which idle resources appeared or were resolved.
+The report shows the total variation, the largest movements by service and resource group, and findings that appeared or were not observed again. Absence does not prove resolution.
 
-It also includes a **FinOps Value Ledger**: for each resolved finding, it compares that resource's billed cost across closed months and reports the observed reduction. A comparison is conclusive only when both reports cover per-resource costs for distinct months; older reports without that evidence are marked unmeasured, never as savings. An observed reduction does not prove the recommendation caused it. The report waits seven days after month-end to allow for billing updates; keep `--period 3` to cover these months. This check queries per-resource Cost Management data only for subscriptions with previously flagged resources that already have cost evidence, and may consume additional QPUs.
+The **FinOps Value Ledger** compares costs for fully queried, closed months for findings not observed again. It requires a nonnegative cost row for every billing unit in both periods; a missing row does not prove zero cost. Older reports without the new per-unit evidence remain unmeasured even when the month was covered. An observed reduction proves neither resolution nor causation. The report waits seven days after month-end; keep `--period 3` to cover these months. This check queries per-resource Cost Management data only for subscriptions with previously flagged resources that already have cost evidence, and may consume additional QPUs.
 
 #### Waste by owner
 
@@ -368,7 +368,7 @@ The report presents eight heuristic controls inspired by the **Cost Optimization
 
 #### Cost of inaction
 
-When the report runs with `--compare`, recommendations that remain open stop being suggestions and become quantified debt: "this disk has been idle for 90 days and has already cost R$ 524.79". The report also shows how many recommendations were resolved in the period and the projected 12-month waste if nothing changes.
+With `--compare`, findings observed again receive a retrospective estimate and a 12-month projection. These do not prove avoidable spend, and findings not observed again are not considered resolved.
 
 ```bash
 cost-analyzer export --period 1 --output ./report-september.html --compare ./report-august.html
@@ -506,9 +506,9 @@ npx --yes github:leandrocastor/azure-cost-analyzer export \
   --output "./azure-cost-report.html"
 ```
 
-The panel shows cost and volume before/after, cost-per-unit change, source reduction, destination increase, and net reduction across the declared units. `appliedMonth` is excluded from the comparison: the baseline is the last closed month before it, and the measurement uses the latest closed month after it. Use full billing resource IDs and include every source/destination unit; the report does not infer dependencies or indirect costs. If coverage, currency, volume, or baseline evidence is insufficient, the initiative remains explicitly unmeasured. An improvement observed afterward is observational evidence — seasonality and other changes may influence it — not proof of causality or guaranteed payment reduction.
+The panel shows cost and volume before/after, cost-per-unit change, source reduction, destination increase, and net reduction across the declared units. `appliedMonth` is excluded from the comparison: the baseline is the last closed month before it, and the measurement uses the latest closed month after it. Use full billing resource IDs and include every source/destination unit; the report does not infer dependencies or indirect costs. Every unit requires a cost row in each compared month; missing rows, even for newly created or retired resources, make the comparison inconclusive. If coverage, currency, volume, or baseline evidence is insufficient, the initiative remains explicitly unmeasured. An improvement observed afterward is observational evidence — seasonality and other changes may influence it — not proof of causality or guaranteed payment reduction.
 
-The panel also includes **Evidence Integrity**: explicit counts of comparable and inconclusive initiatives, business-metric states, and monthly Cost Management coverage by subscription. Expand the details to see which period or scope is missing. These are evidence counts, not a synthetic confidence score; “month covered” confirms the scope was queried, not that a resource incurred a charge.
+The panel also includes **Evidence Integrity**: explicit counts of comparable and inconclusive initiatives, business-metric states, and monthly Cost Management coverage by subscription. Expand the details to see which period or scope is missing. These are evidence counts, not a synthetic confidence score; “month covered” confirms the entire closed month was queried for the scope, not that a resource incurred a charge.
 
 #### FinOps Maturity Score
 
