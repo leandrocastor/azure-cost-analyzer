@@ -291,7 +291,9 @@ When available, prices for each estimate come from the [Azure Retail Prices API]
 
 Lookups only use meters matching the requested currency and region with simple time units (hour, day, or month), not per-GB or other usage-based rates. Each query is limited to five pages: if more results exist or the response is invalid, no partial price is used and the estimate falls back to a heuristic. List prices and heuristics are projections, not confirmed savings or guaranteed upper bounds.
 
-VM list prices are filtered by size and the Windows or Linux operating system reported on the OS disk; the selected product is included in the evidence. Missing size or recognized OS, Spot/Low priority, or explicitly configured special licensing results in a heuristic estimate. Selection does not validate price effective dates, images, software licensing, or contracts; check these before making decisions.
+Selection uses the latest non-future start date for each meter, product, and SKU combination; individual lookups include the date in their evidence. Missing or invalid dates or identities, conflicting rates, and tiered rates are not used as fixed prices; if no eligible price exists, the estimate falls back to a heuristic. The API does not provide an end date, so selection does not prove that the rate remains applicable. The cache is revalidated at the next known effective date, but does not detect newly published prices before its six-hour expiry.
+
+VM list prices are filtered by size and the Windows or Linux operating system reported on the OS disk; the selected product is included in the evidence. Missing size or recognized OS, Spot/Low priority, or explicitly configured special licensing results in a heuristic estimate. Selection does not validate images, all software licensing, or contracts; check these before making decisions.
 
 Every finding carries the evidence behind it:
 

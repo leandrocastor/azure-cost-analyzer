@@ -55,6 +55,10 @@ vi.mock('@azure/arm-appservice', () => ({
 }));
 
 const priceFetchMock = vi.fn();
+const priceMetadata = {
+  meterId: 'meter', productId: 'product', skuId: 'sku',
+  effectiveStartDate: '2020-01-01T00:00:00Z', tierMinimumUnits: 0,
+};
 
 /** Keeps the detector offline: pricing is an enrichment, not the subject of these tests. */
 const offlinePricing = (currency = 'USD'): PricingService => new PricingService({ currency, fetchImpl: priceFetchMock as never });
@@ -297,7 +301,7 @@ describe('ResourceDetectorService', () => {
       priceFetchMock.mockResolvedValue({
         ok: true,
         json: async () => ({
-          Items: [{ retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
+          Items: [{ ...priceMetadata, retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
         }),
       });
 
@@ -305,6 +309,7 @@ describe('ResourceDetectorService', () => {
 
       expect(items[0]?.estimatedMonthlySavings).toBe(174.93);
       expect(items[0]?.evidence?.savingsBasis).toBe('retail-price');
+      expect(items[0]?.evidence?.savingsBasisDetail).toContain('2020-01-01T00:00:00Z');
       expect(items[0]?.evidence?.confidence).toBe('high');
       // A 128 GB premium disk is billed as P10, not as its ARM SKU name.
       expect(String(priceFetchMock.mock.calls[0]?.[0])).toContain('P10+LRS+Disk');
@@ -358,11 +363,25 @@ describe('ResourceDetectorService', () => {
       priceFetchMock.mockResolvedValue({
         ok: true,
         json: async () => ({
-          Items: [{ retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
+          Items: [{ ...priceMetadata, retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
         }),
       });
 
       const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing('USD')).detectUnattachedDisks();
+      expect(items[0]?.estimatedMonthlySavings).toBe(30);
+      expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
+    });
+
+    it('marks tiered disk prices as heuristic instead of a fixed list price', async () => {
+      disksListMock.mockReturnValue(iterable([{
+        id: '/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.Compute/disks/disk-c',
+        name: 'disk-c', location: 'brazilsouth', sku: { name: 'Premium_LRS' }, diskState: 'Unattached', diskSizeGB: 128,
+      }]));
+      const base = { ...priceMetadata, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' };
+      priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({
+        Items: [{ ...base, retailPrice: 10 }, { ...base, retailPrice: 1, tierMinimumUnits: 100 }],
+      }) });
+      const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing('BRL')).detectUnattachedDisks();
       expect(items[0]?.estimatedMonthlySavings).toBe(30);
       expect(items[0]?.evidence?.savingsBasis).toBe('heuristic');
     });
@@ -382,8 +401,8 @@ describe('ResourceDetectorService', () => {
         ok: true,
         json: async () => ({
           Items: [
-            { retailPrice: 0.0308, currencyCode: 'BRL', unitOfMeasure: '1 Hour', meterName: 'Standard Static IP Addresses', armRegionName: 'brazilsouth' },
-            { retailPrice: 0.0257, currencyCode: 'BRL', unitOfMeasure: '1 Hour', meterName: 'Standard IPv4 Static Public IP', armRegionName: 'brazilsouth' },
+            { ...priceMetadata, meterId: 'prefix', retailPrice: 0.0308, currencyCode: 'BRL', unitOfMeasure: '1 Hour', meterName: 'Standard Static IP Addresses', armRegionName: 'brazilsouth' },
+            { ...priceMetadata, meterId: 'public-ip', retailPrice: 0.0257, currencyCode: 'BRL', unitOfMeasure: '1 Hour', meterName: 'Standard IPv4 Static Public IP', armRegionName: 'brazilsouth' },
           ],
         }),
       });
@@ -564,12 +583,12 @@ describe('ResourceDetectorService', () => {
         { ...base, name: 'linux', properties: { storageProfile: { osDisk: { osType: 'Linux' } } } },
       ]));
       metricsListMock.mockResolvedValue(series('Percentage CPU', 1));
-      const meter = { currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3', armRegionName: 'eastus', armSkuName: 'Standard_D2s_v3' };
+      const meter = { ...priceMetadata, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3', armRegionName: 'eastus', armSkuName: 'Standard_D2s_v3' };
       priceFetchMock.mockResolvedValue({
         ok: true,
         json: async () => ({ Items: [
-          { ...meter, retailPrice: 0.1, productName: 'Virtual Machines DSv3 Series' },
-          { ...meter, retailPrice: 0.2, productName: 'Virtual Machines DSv3 Series Windows' },
+          { ...meter, meterId: 'linux', retailPrice: 0.1, productName: 'Virtual Machines DSv3 Series' },
+          { ...meter, meterId: 'windows', retailPrice: 0.2, productName: 'Virtual Machines DSv3 Series Windows' },
         ] }),
       });
 
@@ -609,7 +628,7 @@ describe('ResourceDetectorService', () => {
       }]));
       metricsListMock.mockResolvedValue(series('Percentage CPU', 1));
       priceFetchMock.mockResolvedValue({ ok: true, json: async () => ({ Items: [{
-        retailPrice: 0.1, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3',
+        ...priceMetadata, retailPrice: 0.1, currencyCode: 'USD', unitOfMeasure: '1 Hour', meterName: 'D2s v3',
         armRegionName: 'eastus', armSkuName: 'Standard_D2s_v3', productName: 'Virtual Machines DSv3 Series',
       }] }) });
       const items = await new ResourceDetectorService(azureClient as never, undefined, offlinePricing()).detectIdleVMs();
@@ -1013,7 +1032,7 @@ describe('ResourceDetectorService', () => {
       priceFetchMock.mockResolvedValue({
         ok: true,
         json: async () => ({
-          Items: [{ retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
+          Items: [{ ...priceMetadata, retailPrice: 174.93, currencyCode: 'BRL', unitOfMeasure: '1/Month', meterName: 'P10 LRS Disk', armRegionName: 'brazilsouth' }],
         }),
       });
 

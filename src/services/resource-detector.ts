@@ -1023,7 +1023,7 @@ export class ResourceDetectorService {
         return {
           amount: price.amount,
           basis: 'retail-price',
-          detail: `Preço de lista Azure para ${price.meterName}${price.productName ? `, produto ${price.productName}` : ''} em ${price.region} (${price.currency}, ${price.unitOfMeasure}), projetado para 730 horas/mês.`,
+          detail: `Preço de lista Azure para ${price.meterName}${price.productName ? `, produto ${price.productName}` : ''} em ${price.region} (${price.currency}, ${price.unitOfMeasure}), início ${price.effectiveStartDate}, projetado para 730 horas/mês.`,
         };
       }
     }

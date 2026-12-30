@@ -1,7 +1,22 @@
 import { PricingService, toMonthlyAmount, HOURS_PER_MONTH } from '@/services/pricing';
 
-const jsonResponse = (payload: unknown): Response =>
-  ({ ok: true, json: async () => payload }) as unknown as Response;
+const jsonResponse = (payload: unknown): Response => ({
+  ok: true,
+  json: async () => {
+    if (!payload || typeof payload !== 'object' || !('Items' in payload) || !Array.isArray(payload.Items)) return payload;
+    return {
+      ...payload,
+      Items: payload.Items.map((item: unknown, index: number) =>
+        item && typeof item === 'object'
+          ? {
+            meterId: `meter-${index}`, productId: 'product', skuId: 'sku',
+            effectiveStartDate: '2020-01-01T00:00:00Z', tierMinimumUnits: 0,
+            ...item,
+          }
+          : item),
+    };
+  },
+}) as unknown as Response;
 
 describe('toMonthlyAmount', () => {
   it('projects hourly meters over a billing month', () => {
@@ -240,13 +255,13 @@ describe('PricingService', () => {
       .fn()
       .mockResolvedValueOnce(
         jsonResponse({
-          Items: [{ retailPrice: 99, currencyCode: 'USD', unitOfMeasure: '1 GB', meterName: 'Data Stored', armRegionName: 'eastus' }],
+          Items: [{ meterId: 'data', retailPrice: 99, currencyCode: 'USD', unitOfMeasure: '1 GB', meterName: 'Data Stored', armRegionName: 'eastus' }],
           NextPageLink: 'https://prices.azure.com/api/retail/prices?page=2',
         }),
       )
       .mockResolvedValueOnce(
         jsonResponse({
-          Items: [{ retailPrice: 10, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'P4 LRS Disk', armRegionName: 'eastus' }],
+          Items: [{ meterId: 'disk', retailPrice: 10, currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'P4 LRS Disk', armRegionName: 'eastus' }],
         }),
       );
 
@@ -343,5 +358,89 @@ describe('PricingService', () => {
     }));
     const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
     expect((await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' }))?.amount).toBe(0.001);
+  });
+
+  it('uses the latest effective price per meter across pages, not an old or future rate', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+      const base = { meterId: 'disk', productId: 'product', skuId: 'sku', currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' };
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(jsonResponse({
+          Items: [{ ...base, retailPrice: 1, effectiveStartDate: '2024-01-01T00:00:00Z' }],
+          NextPageLink: 'https://prices.azure.com/api/retail/prices?page=2',
+        }))
+        .mockResolvedValueOnce(jsonResponse({ Items: [
+          { ...base, retailPrice: 0.1, effectiveStartDate: '2026-01-02T00:00:00Z' },
+          { ...base, retailPrice: 3, effectiveStartDate: '2025-01-01T00:00:00Z' },
+        ] }));
+      const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+      const price = await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' });
+      expect(price?.amount).toBe(3);
+      expect(price?.effectiveStartDate).toBe('2025-01-01T00:00:00Z');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('refreshes cached %s result at the next effective date', async (hasCurrent) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+      const base = { meterId: 'disk', currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' };
+      const fetchImpl = vi.fn(async () => jsonResponse({ Items: [
+        ...(hasCurrent ? [{ ...base, retailPrice: 10, effectiveStartDate: '2025-01-01T00:00:00Z' }] : []),
+        { ...base, retailPrice: 20, effectiveStartDate: '2026-01-01T01:00:00Z' },
+      ] }));
+      const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+      const query = { serviceName: 'Storage', region: 'eastus' };
+      expect((await service.getMonthlyPrice(query))?.amount).toBe(hasCurrent ? 10 : undefined);
+      vi.setSystemTime(new Date('2026-01-01T00:59:59Z'));
+      await service.getMonthlyPrice(query);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(new Date('2026-01-01T01:00:00Z'));
+      expect((await service.getMonthlyPrice(query))?.amount).toBe(20);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['missing date', { effectiveStartDate: undefined }],
+    ['invalid date', { effectiveStartDate: '2025-02-30T00:00:00Z' }],
+    ['missing meter identity', { meterId: undefined }],
+    ['missing product identity', { productId: undefined }],
+    ['missing SKU identity', { skuId: undefined }],
+    ['missing tier', { tierMinimumUnits: undefined }],
+    ['invalid tier', { tierMinimumUnits: -1 }],
+  ])('does not present a price when a matching record has %s', async (_label, invalid) => {
+    const base = { meterId: 'disk', currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' };
+    const fetchImpl = vi.fn(async () => jsonResponse({ Items: [
+      { ...base, retailPrice: 1 }, { ...base, retailPrice: 2, ...invalid },
+    ] }));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' })).toBeUndefined();
+  });
+
+  it('does not use a tiered meter or replace a new unusable rate with its older rate', async () => {
+    const base = { currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' };
+    const fetchImpl = vi.fn(async () => jsonResponse({ Items: [
+      { ...base, meterId: 'tiered', retailPrice: 1, tierMinimumUnits: 0, effectiveStartDate: '2024-01-01T00:00:00Z' },
+      { ...base, meterId: 'tiered', retailPrice: 0.1, tierMinimumUnits: 100, effectiveStartDate: '2023-01-01T00:00:00Z' },
+      { ...base, meterId: 'changed', retailPrice: 2, effectiveStartDate: '2024-01-01T00:00:00Z' },
+      { ...base, meterId: 'changed', retailPrice: 0, effectiveStartDate: '2025-01-01T00:00:00Z' },
+    ] }));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' })).toBeUndefined();
+  });
+
+  it('rejects conflicting rates for the same meter and effective date', async () => {
+    const base = { meterId: 'disk', currencyCode: 'USD', unitOfMeasure: '1/Month', meterName: 'Disk', armRegionName: 'eastus' };
+    const fetchImpl = vi.fn(async () => jsonResponse({ Items: [
+      { ...base, retailPrice: 1 }, { ...base, retailPrice: 2 },
+    ] }));
+    const service = new PricingService({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(await service.getMonthlyPrice({ serviceName: 'Storage', region: 'eastus' })).toBeUndefined();
   });
 });

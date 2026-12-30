@@ -39,6 +39,11 @@ export type RetailPriceItem = {
   armRegionName: string;
   serviceName: string;
   type: string;
+  meterId: string;
+  productId: string;
+  skuId: string;
+  effectiveStartDate: string;
+  tierMinimumUnits: number;
 };
 
 export type PriceQuery = {
@@ -65,6 +70,7 @@ export type MonthlyPrice = {
   currency: string;
   meterName: string;
   productName?: string;
+  effectiveStartDate: string;
   unitOfMeasure: string;
   region: string;
 };
@@ -73,6 +79,11 @@ type RetailPricesResponse = {
   Items?: RetailPriceItem[];
   BillingCurrency?: string;
   NextPageLink?: string;
+};
+
+type CachedPrice = {
+  price: MonthlyPrice | undefined;
+  validUntil: number;
 };
 
 export type PricingServiceOptions = {
@@ -103,7 +114,7 @@ export const toMonthlyAmount = (unitPrice: number, unitOfMeasure: string): numbe
  */
 export class PricingService {
   private readonly logger = createLogger({ service: 'pricing' });
-  private readonly cache = new Cache<MonthlyPrice | null>(6 * 60 * 60 * 1000);
+  private readonly cache = new Cache<CachedPrice>(6 * 60 * 60 * 1000);
   private readonly currency: string;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
@@ -131,15 +142,18 @@ export class PricingService {
       query.productNamePattern?.source, query.productNamePattern?.flags,
     ]);
     const cached = this.cache.get(cacheKey);
-    if (cached !== undefined) {
-      return cached ?? undefined;
+    if (cached && Date.now() < cached.validUntil) {
+      return cached.price;
+    }
+    if (cached) {
+      this.cache.invalidate(cacheKey);
     }
 
     try {
       const items = await this.fetchPrices(query);
-      const price = items ? this.selectCheapestMonthlyPrice(items, query) : undefined;
-      this.cache.set(cacheKey, price ?? null);
-      return price;
+      const result = items ? this.selectCheapestMonthlyPrice(items, query) : { price: undefined, validUntil: Infinity };
+      this.cache.set(cacheKey, result);
+      return result.price;
     } catch (error: unknown) {
       this.logger.warn('Retail price lookup failed', {
         serviceName: query.serviceName,
@@ -179,7 +193,7 @@ export class PricingService {
   }
 
   /**
-   * The API pages at 100 items, so a broad catalog would silently hide the meter we
+   * The API paginates results, so a broad catalog could silently hide the meter we
    * are looking for. A result is usable only if the page limit did not truncate it.
    */
   private async fetchAllPages(firstUrl: string): Promise<RetailPriceItem[] | undefined> {
@@ -223,9 +237,12 @@ export class PricingService {
    * Picks the cheapest eligible meter after applying the query's product filters.
    * This is a list-price estimate, not a guarantee of actual charges or savings.
    */
-  private selectCheapestMonthlyPrice(items: RetailPriceItem[], query: PriceQuery): MonthlyPrice | undefined {
+  private selectCheapestMonthlyPrice(items: RetailPriceItem[], query: PriceQuery): CachedPrice {
     let best: MonthlyPrice | undefined;
     let bestAmount = Infinity;
+    let validUntil = Infinity;
+    const now = Date.now();
+    const groups = new Map<string, { effective: number; items: RetailPriceItem[]; tiered: boolean }>();
     const meterPattern = query.meterNamePattern && new RegExp(query.meterNamePattern.source, query.meterNamePattern.flags);
     const productPattern = query.productNamePattern && new RegExp(query.productNamePattern.source, query.productNamePattern.flags);
 
@@ -241,7 +258,6 @@ export class PricingService {
         (query.meterName && (typeof item.meterName !== 'string' ||
           item.meterName.toLowerCase() !== query.meterName.toLowerCase())) ||
         typeof item.meterName !== 'string' || !item.meterName.trim() ||
-        typeof item.unitOfMeasure !== 'string' ||
         (productPattern && (typeof item.productName !== 'string' || !item.productName.trim()))
       ) {
         continue;
@@ -260,12 +276,55 @@ export class PricingService {
         continue;
       }
 
-      const unitPrice = item.retailPrice ?? item.unitPrice;
-      if (typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+      const effective = parseEffectiveDate(item.effectiveStartDate);
+      if (
+        effective === undefined ||
+        typeof item.meterId !== 'string' || !item.meterId.trim() ||
+        typeof item.productId !== 'string' || !item.productId.trim() ||
+        typeof item.skuId !== 'string' || !item.skuId.trim() ||
+        typeof item.tierMinimumUnits !== 'number' || !Number.isFinite(item.tierMinimumUnits) || item.tierMinimumUnits < 0
+      ) {
+        return { price: undefined, validUntil };
+      }
+
+      if (effective > now) {
+        validUntil = Math.min(validUntil, effective);
         continue;
       }
 
-      const amount = toMonthlyAmount(unitPrice, item.unitOfMeasure ?? '');
+      const key = JSON.stringify([item.meterId, item.productId, item.skuId]);
+      const group = groups.get(key);
+      if (!group) {
+        groups.set(key, { effective, items: [item], tiered: item.tierMinimumUnits > 0 });
+      } else {
+        // Without end dates an older tier cannot safely be assumed discontinued.
+        group.tiered ||= item.tierMinimumUnits > 0;
+        if (effective > group.effective) {
+          group.effective = effective;
+          group.items = [item];
+        } else if (effective === group.effective) {
+          group.items.push(item);
+        }
+      }
+    }
+
+    for (const group of groups.values()) {
+      if (group.tiered) continue;
+      const item = group.items[0]!;
+      const unitPrice = item.retailPrice ?? item.unitPrice;
+      if (
+        typeof unitPrice !== 'number' || !Number.isFinite(unitPrice) || unitPrice <= 0 ||
+        typeof item.unitOfMeasure !== 'string' ||
+        group.items.some((other) =>
+          (other.retailPrice ?? other.unitPrice) !== unitPrice ||
+          other.unitOfMeasure !== item.unitOfMeasure ||
+          other.meterName !== item.meterName ||
+          other.productName !== item.productName)
+      ) {
+        continue;
+      }
+
+      const amount = toMonthlyAmount(unitPrice, item.unitOfMeasure);
       if (amount === undefined || !Number.isFinite(amount) || amount <= 0) {
         continue;
       }
@@ -277,15 +336,26 @@ export class PricingService {
           currency: this.currency,
           meterName: item.meterName ?? 'unknown',
           ...(typeof item.productName === 'string' && item.productName.trim() ? { productName: item.productName } : {}),
+          effectiveStartDate: item.effectiveStartDate,
           unitOfMeasure: item.unitOfMeasure ?? 'unknown',
           region: item.armRegionName ?? query.region,
         };
       }
     }
 
-    return best;
+    return { price: best, validUntil };
   }
 }
+
+const parseEffectiveDate = (value: unknown): number | undefined => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)) {
+    return undefined;
+  }
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return undefined;
+  const [whole, fraction = ''] = value.slice(0, -1).split('.');
+  return new Date(timestamp).toISOString() === `${whole}.${fraction.padEnd(3, '0')}Z` ? timestamp : undefined;
+};
 
 /** OData string literals escape single quotes by doubling them. */
 const escapeODataLiteral = (value: string): string => value.replace(/'/g, "''");
