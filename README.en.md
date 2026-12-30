@@ -89,6 +89,10 @@ HTML defaults to `azure-cost-investigation.html`; JSON goes to stdout unless `--
 - **Auditable evidence on every finding**: observation window, number of data points collected, metrics used, price source, and confidence level
 - **Scorecard inspired by the Well-Architected Framework** (Cost Optimization pillar): eight controls, with a score and grade only when all can be assessed
 - **Cost of inaction**: comparing reports provides retrospective estimates and projections, not verified losses or realized savings
+- **Commitment coverage in FOCUS investigations**: separates rows with `CommitmentDiscountId` from commitment-like reservation/Savings Plan rows without an identifier, by currency and period; does not confirm utilization, expiration, cash release, or realized savings
+- **Controlled local or remote dashboard**: Express with Host allowlisting, `no-store` responses, shared TTL caches, and HTTP basic authentication required for remote binding
+- Updated compatible Azure SDK, OCLIF, and test/tooling dependencies; Node.js 22+ and reproducible lockfile
+- CI across Node.js 22 and 24, unit/integration/E2E tests, npm audit, and CodeQL
 - Local Express dashboard with analysis, coverage warnings, and cost breakdowns
 - Strict TypeScript, Zod validation, Winston logging, Vitest coverage, ESLint, and Prettier
 
@@ -546,11 +550,46 @@ Every remediation plan already included pre-checks, apply commands, rollback, an
 
 Planned differentiators:
 
-- [ ] **Cost-in-Pull-Request GitHub Action** — comments the estimated cost impact of IaC changes before merge
-- [ ] **Consolidated multi-tenant view** — a single report covering several tenants, for CSPs and MSPs
-- [ ] **Scheduled Teams and Slack digest** — periodic summary with history published to a static site
-- [ ] **Commitment simulator** — compares Reserved Instances, Savings Plans, and Spot, including payback. Not implemented yet because it requires precise real usage-hour data (not just list pricing), to avoid presenting estimated financial figures as if they were confirmed
-- [ ] **MCP Server** — exposes findings as tools for AI agents, so you can ask "why did my cost go up?" straight from GitHub Copilot or Claude. Requires a local install with an MCP client (VS Code, Claude Desktop) and therefore **does not work in the one-off Azure Cloud Shell run**
+**Current state:** auditable FOCUS investigations, conservative reconciliation, a dashboard with optional protected remote binding, shared caching, validated price and effective-date selection, FOCUS commitment coverage, and updated compatible dependencies are implemented. Some improvements still await integration of PR #110 and validation with a real Azure subscription.
+
+**Recommended next milestone:** complete inventory through Azure Resource Graph, continuous historical collection, and Microsoft Entra ID/RBAC authentication. Then add live reservation/Savings Plan coverage, a what-if simulator, and queued operational exports.
+
+### Platform and architecture
+- [ ] **Microsoft Entra ID/OIDC and RBAC** — corporate sign-in, subscription-level roles, tenant segregation, and audit trails
+- [ ] **Multi-tenant dashboard** — one workspace for multiple tenants, suitable for CSP/MSP and enterprise account structures
+- [ ] **Distributed cache and cluster-safe execution** — Redis/Cache shared state, concurrent jobs, and multi-replica deployment
+- [ ] **Versioned API and OpenAPI** — stable contracts, SDKs, webhooks, and CI/CD integrations
+- [ ] **Queue-based architecture** — background collection and exports, circuit breakers, retries, and tenant quotas
+
+### Data and collection
+- [ ] **Continuous collection and historical snapshots** — scheduled runs, configurable retention, and repeatable trend analysis
+- [ ] **Complete Azure Resource Graph inventory** — broader coverage than current detectors, with partial permissions and relationships explicit
+- [ ] **Azure Change History and Policy** — creation/change/compliance context to improve causal and governance analysis
+- [ ] **Kubernetes and Databricks coverage** — correlate clusters, namespaces, pools, jobs, and underlying Azure resources
+- [ ] **Live commitment reporting** — Reservation/Savings Plan utilization and coverage, expiration, terms, and effectively realized cash release
+- [ ] **Marketplace and EA/CSP contract coverage** — separate discounts, credits, purchases, and negotiated terms with real context
+
+### Planning and execution
+- [ ] **What-if simulator** — resize, shutdown, migration, Spot, commitment, and region scenarios using conservative/base/aggressive cases
+- [ ] **Sensitivity analysis and payback** — result ranges, visible assumptions, and target capacity
+- [ ] **Residual and execution costs** — migration, traffic, backup, data egress, licenses, and charges that remain after an action
+- [ ] **Cost-in-Pull-Request GitHub Action** — estimate IaC cost impact before merge
+- [ ] **Scheduled Teams and Slack digest** — periodic summaries with history, anomalies, and pending actions
+- [ ] **MCP Server** — tools for AI agents such as "why did my cost increase?", with local installation and access control
+
+### Experience and data platform
+- [ ] **Modern drill-down dashboard** — persistent filters, comparisons, saved views, Excel/PDF export, and global search
+- [ ] **Optional Parquet/SQLite/warehouse storage** — efficient historical queries without keeping all evidence in memory
+- [ ] **Streaming FOCUS and external evidence** — larger-volume processing with configurable limits and incremental storage
+- [ ] **Mobile reports and alerts** — push/email/Teams notifications for anomalies, incomplete coverage, and thresholds
+
+### Operations, observability, and security
+- [ ] **OpenTelemetry** — distributed metrics, tracing, and tenant/subscription operation log correlation
+- [ ] **Advanced health/readiness** — Azure dependencies, QPU quota, cache, queue, and file capacity
+- [ ] **Secret vault and credential protection** — Key Vault, Managed Identity, and rotation
+- [ ] **Software supply chain** — SBOM, artifact signing, provenance, and blocking dependency policies
+- [ ] **Container/SAST/DAST and formal audit** — continuous scanning, penetration testing, and compliance evidence
+- [ ] **No-write mode** — confirmations, mandatory pre-checks, and full audit history for every remediation
 
 ## Dashboard screenshot
 
